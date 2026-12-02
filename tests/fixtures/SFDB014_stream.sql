@@ -1,0 +1,2 @@
+CREATE STREAM orders_cdc ON TABLE fact_orders;
+SELECT * FROM orders_cdc WHERE METADATA$ACTION = 'INSERT';

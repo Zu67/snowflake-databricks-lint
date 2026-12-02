@@ -1,0 +1,1 @@
+SELECT * FROM fact_orders AT (TIMESTAMP => '2024-01-01 00:00:00');

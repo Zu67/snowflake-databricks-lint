@@ -1,0 +1,18 @@
+# Local development hooks for this repository.
+# Downstream projects should reference the hook via the repo URL; see README.
+
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.11.0
+    hooks:
+      - id: ruff
+      - id: ruff-format
+
+  - repo: local
+    hooks:
+      - id: sfdb-lint
+        name: sfdb-lint
+        entry: python -m sfdb_lint
+        language: system
+        types: [sql]
+        pass_filenames: true

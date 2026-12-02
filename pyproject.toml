@@ -1,0 +1,82 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sfdb-lint"
+version = "0.1.0"
+description = "Lint Snowflake SQL for Databricks SQL / Spark SQL migration issues."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+authors = [{ name = "sfdb-lint contributors" }]
+keywords = [
+  "snowflake",
+  "databricks",
+  "spark",
+  "sql",
+  "linter",
+  "migration",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Database",
+  "Topic :: Software Development :: Quality Assurance",
+  "Typing :: Typed",
+]
+dependencies = [
+  "sqlglot>=26.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.8",
+  "pre-commit>=4.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/Zu67/snowflake-databricks-lint"
+Repository = "https://github.com/Zu67/snowflake-databricks-lint"
+Issues = "https://github.com/Zu67/snowflake-databricks-lint/issues"
+
+[project.scripts]
+sfdb-lint = "sfdb_lint.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sfdb_lint"]
+
+[tool.hatch.build.targets.wheel.sources]
+src = ""
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = ["E501", "SIM102", "SIM108", "RUF005"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["sfdb_lint"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-q", "--strict-markers"]
+pythonpath = ["src"]
+
+[tool.sfdb-lint]
+# Example project config. Downstream users copy this table into their own pyproject.
+select = ["ALL"]
+ignore = []
+# error = fail CI on errors (default); warning = also fail on warnings; none = always 0
+fail-on = "error"

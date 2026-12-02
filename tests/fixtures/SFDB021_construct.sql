@@ -1,0 +1,1 @@
+SELECT OBJECT_CONSTRUCT('id', id, 'name', name), ARRAY_CONSTRUCT(1, 2, 3) FROM t;

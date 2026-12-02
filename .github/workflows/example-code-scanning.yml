@@ -1,0 +1,24 @@
+# Optional workflow demonstrating GitHub code scanning integration.
+# Enable code scanning on the repository before relying on the upload step.
+name: example-code-scanning
+
+on:
+  workflow_dispatch:
+
+jobs:
+  sfdb-lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: sfdb-lint examples --format sarif -o sfdb-lint.sarif --exit-zero
+      - uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: sfdb-lint.sarif
+          category: sfdb-lint

@@ -1,0 +1,4 @@
+CREATE FUNCTION js_add(x FLOAT)
+    RETURNS FLOAT
+    LANGUAGE JAVASCRIPT
+    AS 'return X + 1;';
