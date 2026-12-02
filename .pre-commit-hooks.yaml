@@ -1,0 +1,8 @@
+- id: sfdb-lint
+  name: sfdb-lint
+  description: Lint Snowflake SQL for Databricks SQL migration issues
+  entry: sfdb-lint
+  language: python
+  types: [sql]
+  pass_filenames: true
+  require_serial: false

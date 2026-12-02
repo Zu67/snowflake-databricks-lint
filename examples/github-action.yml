@@ -1,0 +1,45 @@
+# Example GitHub Actions job: lint changed SQL and upload SARIF so findings
+# show up in GitHub code scanning / the PR files view.
+#
+# Copy this file to .github/workflows/sfdb-lint.yml in a warehouse repo, or
+# merge the job into an existing workflow. The action does not publish this
+# package to PyPI — install from git or a wheel built in CI.
+
+name: sfdb-lint
+
+on:
+  pull_request:
+    paths:
+      - "**/*.sql"
+  push:
+    branches: [main]
+    paths:
+      - "**/*.sql"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install sfdb-lint
+        run: pip install "sfdb-lint @ git+https://github.com/Zu67/snowflake-databricks-lint.git"
+
+      - name: Run linter
+        run: |
+          sfdb-lint . --format sarif -o sfdb-lint.sarif --fail-on error
+          sfdb-lint . --format text --no-color
+
+      - name: Upload SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: sfdb-lint.sarif
+          category: sfdb-lint

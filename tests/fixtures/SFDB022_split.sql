@@ -1,0 +1,1 @@
+SELECT * FROM TABLE(SPLIT_TO_TABLE(tags, ','));

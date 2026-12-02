@@ -1,0 +1,2 @@
+CREATE SEQUENCE order_seq START = 1 INCREMENT = 1;
+SELECT order_seq.NEXTVAL;

@@ -1,0 +1,1 @@
+SELECT TOP 100 * FROM events ORDER BY event_ts DESC;
