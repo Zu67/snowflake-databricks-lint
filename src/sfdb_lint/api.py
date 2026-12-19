@@ -14,15 +14,25 @@ def lint_sql(
     filename: str = "<stdin>",
     select: list[str] | None = None,
     ignore: list[str] | None = None,
+    jinja: str | None = None,
+    dialect: str | None = None,
 ) -> list[Finding]:
     """Lint a Snowflake SQL string. Usable from notebooks and other Python code.
+
+    Jinja/dbt templating is masked automatically when detected (``jinja="auto"``).
+    Pass ``jinja="off"`` to see raw parse errors, or ``dialect="dbt"`` to always mask.
 
     >>> from sfdb_lint import lint_sql
     >>> findings = lint_sql("SELECT IFF(a > 0, 1, 0) FROM t")
     >>> [f.code for f in findings]
     ['SFDB003']
     """
-    config = Config().merge(select=select, ignore=ignore)
+    config = Config().merge(
+        select=select,
+        ignore=ignore,
+        jinja=jinja,  # type: ignore[arg-type]
+        dialect=dialect,  # type: ignore[arg-type]
+    )
     return lint_source(Source(filename=filename, text=sql), config)
 
 

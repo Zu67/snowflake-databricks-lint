@@ -1,14 +1,33 @@
 from __future__ import annotations
 
+import fnmatch
 from pathlib import Path
 
 from sfdb_lint.config import Config
+from sfdb_lint.jinja import contains_jinja, mask_jinja
 from sfdb_lint.models import SEVERITY_RANK, Finding, Severity, TextEdit
 from sfdb_lint.parse import parse_snowflake
 from sfdb_lint.rules import all_rules
 from sfdb_lint.rules.base import LintContext
 from sfdb_lint.source import Source
 from sfdb_lint.tokens import tokenize
+
+# Directory names skipped when walking a tree. `target/` and `dbt_packages/`
+# are dbt compile/deps output and would otherwise drown a migration lint.
+DEFAULT_EXCLUDE_DIRS = frozenset(
+    {
+        "target",
+        "dbt_packages",
+        ".git",
+        ".venv",
+        "venv",
+        "node_modules",
+        "__pycache__",
+        ".tox",
+        "dist",
+        "build",
+    }
+)
 
 
 def _apply_edits(text: str, edits: list[TextEdit]) -> str:
@@ -31,10 +50,24 @@ def _apply_edits(text: str, edits: list[TextEdit]) -> str:
     return "".join(pieces)
 
 
+def prepare_source(source: Source, config: Config | None = None) -> Source:
+    """Attach a Jinja-masked ``parse_text`` when templating should be handled."""
+    cfg = config or Config()
+    if cfg.jinja == "off":
+        return source
+    if cfg.jinja == "auto" and not contains_jinja(source.text):
+        return source
+    result = mask_jinja(source.text)
+    if not result.masked:
+        return source
+    return Source(filename=source.filename, text=source.text, parse_text=result.text)
+
+
 def lint_source(source: Source, config: Config | None = None) -> list[Finding]:
     cfg = config or Config()
+    source = prepare_source(source, cfg)
     parsed = parse_snowflake(source)
-    tokens = tokenize(source.text)
+    tokens = tokenize(source.lint_text)
     ctx = LintContext(parsed=parsed, config=cfg, tokens=tokens)
     findings: list[Finding] = []
     for rule in all_rules():
@@ -66,19 +99,27 @@ def apply_fixes(source: Source, findings: list[Finding]) -> tuple[str, int]:
     return new_text, 0 if new_text == source.text else len(edits)
 
 
+def _is_excluded(path: Path, extra: tuple[str, ...]) -> bool:
+    if any(part in DEFAULT_EXCLUDE_DIRS for part in path.parts):
+        return True
+    posix = path.as_posix()
+    return any(fnmatch.fnmatch(posix, pat) or fnmatch.fnmatch(path.name, pat) for pat in extra)
+
+
 def collect_sql_files(paths: list[Path], config: Config) -> list[Path]:
     files: list[Path] = []
+    extra = config.exclude
     for raw in paths:
         path = raw.expanduser()
         if path.is_file():
             files.append(path)
             continue
         if path.is_dir():
-            found = sorted(path.rglob("*.sql"))
+            found = sorted(p for p in path.rglob("*.sql") if not _is_excluded(p, extra))
             files.extend(found)
             continue
         # glob
-        files.extend(sorted(Path().glob(str(path))))
+        files.extend(sorted(p for p in Path().glob(str(path)) if not _is_excluded(p, extra)))
     # De-dupe while preserving order
     seen: set[Path] = set()
     unique: list[Path] = []

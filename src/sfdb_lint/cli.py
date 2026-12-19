@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from sfdb_lint import __version__
-from sfdb_lint.config import Config, FailOn, OutputFormat, load_config
+from sfdb_lint.config import Config, Dialect, FailOn, JinjaMode, OutputFormat, load_config
 from sfdb_lint.docs import render_rule_help, render_rule_list, render_rule_table
 from sfdb_lint.engine import apply_fixes, collect_sql_files, lint_source, should_fail
 from sfdb_lint.formatters import format_findings
@@ -73,6 +73,27 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="CODE",
         help="Print the full description of a rule and exit",
     )
+    parser.add_argument(
+        "--dialect",
+        choices=("snowflake", "dbt"),
+        default=None,
+        help="snowflake (default) or dbt (always apply Jinja masking)",
+    )
+    parser.add_argument(
+        "--dbt",
+        action="store_true",
+        help="Treat inputs as dbt models: Jinja-aware (alias for --dialect dbt)",
+    )
+    parser.add_argument(
+        "--no-jinja",
+        action="store_true",
+        help="Do not mask Jinja/dbt templating (Jinja will produce SFDB000 parse errors)",
+    )
+    parser.add_argument(
+        "--summary",
+        action="store_true",
+        help="Print a backlog report grouped by rule and by file instead of per-finding output",
+    )
     return parser
 
 
@@ -86,19 +107,29 @@ def _load_cfg(args: argparse.Namespace) -> Config:
     explicit = Path(args.config_path) if args.config_path else None
     start = Path(args.paths[0]) if args.paths else Path.cwd()
     cfg = load_config(start=start, explicit=explicit)
+    dialect: Dialect | None = args.dialect
+    if args.dbt:
+        dialect = "dbt"
+    jinja: JinjaMode | None = None
+    if args.no_jinja:
+        jinja = "off"
+    elif dialect == "dbt":
+        jinja = "on"
     return cfg.merge(
         select=_csv(args.select),
         ignore=_csv(args.ignore),
         fail_on=args.fail_on,
+        dialect=dialect,
+        jinja=jinja,
     )
 
 
-def _lint_paths(args: argparse.Namespace, cfg: Config) -> tuple[list[Finding], int]:
+def _lint_paths(args: argparse.Namespace, cfg: Config) -> tuple[list[Finding], int, int]:
     raw_paths = args.paths or ["."]
     if raw_paths == ["-"]:
         sql = sys.stdin.read()
         source = Source(filename=args.stdin_filename, text=sql)
-        return lint_source(source, cfg), 0
+        return lint_source(source, cfg), 0, 1
 
     files = collect_sql_files([Path(p) for p in raw_paths], cfg)
     findings: list[Finding] = []
@@ -115,7 +146,7 @@ def _lint_paths(args: argparse.Namespace, cfg: Config) -> tuple[list[Finding], i
                 file_findings = lint_source(Source(filename=str(path), text=new_text), cfg)
         findings.extend(file_findings)
     findings.sort(key=lambda f: f.sort_key())
-    return findings, fixed
+    return findings, fixed, len(files)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -141,12 +172,16 @@ def main(argv: list[str] | None = None) -> int:
     fmt: OutputFormat = args.output_format or "text"
     if fmt == "markdown":
         parser.error("--format markdown is only valid with --list-rules")
-    findings, fixed = _lint_paths(args, cfg)
+    if args.summary and fmt == "sarif":
+        parser.error("--summary is not valid with --format sarif")
+    findings, fixed, files_scanned = _lint_paths(args, cfg)
     report = format_findings(
         findings,
         fmt,
         color=not args.no_color,
         show_source=not args.no_source,
+        summary=args.summary,
+        files_scanned=files_scanned,
     )
     if args.output_path:
         Path(args.output_path).write_text(report, encoding="utf-8")

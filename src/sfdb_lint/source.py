@@ -9,6 +9,7 @@ from sfdb_lint.models import Span
 class Source:
     filename: str
     text: str
+    parse_text: str | None = field(default=None, repr=False, compare=False)
     _line_starts: tuple[int, ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -17,6 +18,11 @@ class Source:
             if ch == "\n":
                 starts.append(i + 1)
         object.__setattr__(self, "_line_starts", tuple(starts))
+
+    @property
+    def lint_text(self) -> str:
+        """Text fed to sqlglot (Jinja-masked when templating was detected)."""
+        return self.parse_text if self.parse_text is not None else self.text
 
     @property
     def line_starts(self) -> tuple[int, ...]:
