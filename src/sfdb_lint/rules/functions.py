@@ -307,6 +307,11 @@ class TimestampTzRule(Rule):
                     or name.startswith("TIMESTAMP_LTZ")
                 ):
                     span = ctx.span_node(node)
+                    # sqlglot rewrites TIMESTAMP_TZ → TIMESTAMPTZ, so the node has
+                    # no meta and no matching snippet. Token fallback below pins
+                    # the type name; do not keep a file-start (0, 1) span.
+                    if span.start == 0 and span.end <= 1:
+                        continue
                     if span.start in seen:
                         continue
                     seen.add(span.start)

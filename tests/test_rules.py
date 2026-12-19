@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from sfdb_lint.api import lint_sql
 from sfdb_lint.models import Finding, Severity
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 
 def codes(findings: list[Finding]) -> list[str]:
@@ -33,6 +37,29 @@ def test_variant_colon_and_get_path():
     sql = "SELECT col:foo.bar[0]::STRING, GET_PATH(v, 'a.b'), GET_IGNORE_CASE(v, 'A') FROM t;"
     found = codes(lint(sql))
     assert found.count("SFDB002") >= 2
+
+
+def test_variant_colon_line_is_the_payload_line():
+    sql = """SELECT
+    payload:customer.id::STRING AS customer_id,
+    GET_PATH(payload, 'items[0].sku') AS first_sku
+FROM events;
+"""
+    hits = _by_code(sql, "SFDB002")
+    colon = [h for h in hits if "payload:" in sql.splitlines()[h.line - 1]]
+    assert colon, [(h.line, h.col, sql.splitlines()[h.line - 1]) for h in hits]
+    assert colon[0].line == 2
+    get_path = [h for h in hits if "GET_PATH" in sql.splitlines()[h.line - 1]]
+    assert get_path
+    assert get_path[0].line == 3
+
+
+def test_variant_colon_skips_bind_variables():
+    assert _by_code("SELECT :bind FROM t WHERE id = :id;", "SFDB002") == []
+    sql = "SELECT payload:user FROM t WHERE id = :id;"
+    hits = _by_code(sql, "SFDB002")
+    assert len(hits) == 1
+    assert "payload:" in sql[hits[0].span.start : hits[0].span.end]
 
 
 def test_iff_fix():
@@ -117,6 +144,37 @@ def test_transient_and_cluster():
     found = set(codes(lint(sql)))
     assert "SFDB011" in found
     assert "SFDB012" in found
+
+
+def test_transient_skips_header_comment_and_string():
+    from sfdb_lint.rules.base import find_sql_snippet
+
+    sql = (
+        "-- Physical design that looks portable and is not: TRANSIENT, CLUSTER BY,\n"
+        "SELECT 'TRANSIENT' AS kind;\n"
+        "CREATE TRANSIENT TABLE t (id INT);\n"
+    )
+    idx = find_sql_snippet(sql, "TRANSIENT")
+    assert idx == sql.rfind("TRANSIENT")
+    assert sql.splitlines()[sql[:idx].count("\n")].startswith("CREATE TRANSIENT")
+
+    commented = "-- TRANSIENT in a header comment\nCREATE TRANSIENT TABLE t (id INT);\n"
+    hits = _by_code(commented, "SFDB011")
+    assert hits
+    assert all(f.line != 1 for f in hits)
+    assert all("CREATE TRANSIENT" in commented.splitlines()[f.line - 1].upper() for f in hits)
+
+    warehouse = (EXAMPLES / "warehouse_ddl.sql").read_text(encoding="utf-8")
+    warehouse_hits = [
+        f for f in lint_sql(warehouse, filename="warehouse_ddl.sql") if f.code == "SFDB011"
+    ]
+    assert warehouse_hits
+    header = warehouse.splitlines()[0]
+    assert "TRANSIENT" in header.upper()
+    assert all(f.line != 1 for f in warehouse_hits)
+    assert all(
+        "CREATE TRANSIENT" in warehouse.splitlines()[f.line - 1].upper() for f in warehouse_hits
+    )
 
 
 def test_copy_and_stage():

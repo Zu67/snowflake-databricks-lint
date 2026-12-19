@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Lint Snowflake SQL for silent semantic diffs on Databricks. Built for dbt migration teams."
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "sfdb-lint contributors" }]
 keywords = [

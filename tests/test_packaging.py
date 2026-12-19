@@ -40,3 +40,15 @@ def test_pyproject_has_pypi_launch_metadata() -> None:
     assert "License :: OSI Approved :: Apache Software License" in text
     assert "Homepage" in text
     assert "https://github.com/Zu67/snowflake-databricks-lint" in text
+
+
+def test_publish_workflow_is_trusted_publishing() -> None:
+    text = (ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
+    assert "pypa/gh-action-pypi-publish@release/v1" in text
+    assert "id-token: write" in text
+    assert "secrets.PYPI_TOKEN" not in text
+    assert "password:" not in text
+    assert "name: pypi" in text
+    assert "https://pypi.org/p/sfdb-lint" in text
+    assert "tags:" in text
+    assert '"v*"' in text

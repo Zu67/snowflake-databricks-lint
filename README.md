@@ -11,19 +11,24 @@ It parses Snowflake SQL with [sqlglot](https://github.com/tobymao/sqlglot), then
 
 This is a review aid, not a warehouse migrator. It will not move data, rewrite whole ETL graphs, or invent Lakeflow pipelines from Snowflake tasks.
 
-## Silent semantic diffs
+## Silent Semantic Diffs Caught
 
 Syntax translation is the easy part of a Snowflake → Databricks move. The expensive failures are queries that **run and return the wrong answer**:
 
-| Snowflake | Databricks | Why it hurts |
+| Snowflake SQL | Databricks silently returns | Rule |
 | --- | --- | --- |
-| `DATEDIFF(month, '2021-01-31', '2021-02-01')` is **1** (calendar parts) | 3-arg `datediff` counts elapsed units → **0** | Tenure, billing windows, SCD2 intervals |
-| `ORDER BY ts` ASC is `NULLS LAST` | Spark ASC is `NULLS FIRST` | `QUALIFY ROW_NUMBER() ... = 1` “latest row” flips when `ts` is nullable |
-| `HASH(customer_id, email)` is a stable 64-bit function | Spark `hash()` is 32-bit Murmur3 | The SQL runs. Every SCD2 key changes |
-| `col:path` on a VARCHAR of JSON is implicit `PARSE_JSON` | Databricks `:` is VARIANT-only | Runtime error, or NULLs where Snowflake had values |
-| `FLATTEN` / `LATERAL FLATTEN` | No `SEQ`/`KEY`/`PATH`/`INDEX`/`THIS` schema | The query will not run |
+| `DATEDIFF(month, '2021-01-31', '2021-02-01')` → **1** (calendar parts) | 3-arg `datediff` elapsed months → **0** | [`SFDB005`](#rules) |
+| `ORDER BY ts` ASC (Snowflake `NULLS LAST`) | Spark ASC is `NULLS FIRST` — `QUALIFY … = 1` “latest row” flips | [`SFDB018`](#rules) |
+| `HASH(customer_id, email)` 64-bit stable | Spark `hash()` is 32-bit Murmur3 — every SCD2 key changes | [`SFDB029`](#rules) |
+| `payload:user.id::string` on VARCHAR JSON | `:` is VARIANT-only — runtime error, or NULLs | [`SFDB002`](#rules) |
+| `FLATTEN` / `LATERAL FLATTEN` | No `SEQ`/`KEY`/`PATH`/`INDEX`/`THIS` schema — will not run | [`SFDB001`](#rules) |
+| `TIMESTAMP_TZ` (per-row offset) | sqlglot emits `TIMESTAMP` and **drops the offset** | [`SFDB006`](#rules) |
 
-`sfdb-lint` is built so a data platform team can put those checks in CI, the same way they already run ruff on Python.
+`sfdb-lint examples/dbt --dbt --summary` on a real incremental dbt project (Jinja `config` / `ref` / `source` / `{% for %}` / `{% if is_incremental() %}` included):
+
+![sfdb-lint --dbt --summary on examples/dbt](docs/demo.svg)
+
+Regenerate the visual with `python scripts/render_demo.py`.
 
 ## Install
 
@@ -298,6 +303,7 @@ src/sfdb_lint/          # library + CLI
   formatters/           # text (ruff-like), JSON, SARIF, --summary
 examples/               # realistic Snowflake SQL used as a smoke target
 examples/dbt/           # ordinary dbt models (Jinja + real traps)
+docs/demo.svg           # generated `sfdb-lint --dbt --summary` terminal visual
 tests/fixtures/         # one .sql file per rule
 action.yml              # reusable GitHub Action
 ```

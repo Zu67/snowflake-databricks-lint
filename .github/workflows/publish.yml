@@ -1,6 +1,11 @@
 # Publish sfdb-lint to PyPI from a version tag (v0.1.0, v1.2.3, …)
-# using trusted publishing. Configure the GitHub environment "pypi" and a
-# PyPI trusted publisher for this repository / workflow / environment.
+# using trusted publishing (OIDC). No API token is stored in GitHub.
+#
+# Before the first tag, configure:
+#   1. GitHub environment "pypi" (optional protection rules / required reviewers)
+#   2. PyPI trusted publisher: owner Zu67, repo snowflake-databricks-lint,
+#      workflow publish.yml, environment pypi
+#      https://pypi.org/manage/account/publishing/
 
 name: Publish
 
@@ -12,6 +17,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
@@ -33,7 +40,9 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
-    environment: pypi
+    environment:
+      name: pypi
+      url: https://pypi.org/p/sfdb-lint
     permissions:
       id-token: write
     steps:

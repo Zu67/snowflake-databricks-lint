@@ -41,6 +41,9 @@ jobs:
           sfdb-lint --list-rules
           sfdb-lint examples/dbt --format json --exit-zero > /tmp/sfdb-dbt.json
           python -c "import json; rows=json.load(open('/tmp/sfdb-dbt.json')); assert not any(r['code']=='SFDB000' for r in rows), rows"
+          sfdb-lint examples/dbt --dbt --summary --no-color --exit-zero
+          sfdb-lint examples/dbt --format sarif --exit-zero > /tmp/sfdb-dbt.sarif
+          python -c "import json; json.load(open('/tmp/sfdb-dbt.sarif'))"
           sfdb-lint examples examples/dbt --summary --no-color --exit-zero
 
       - name: Package build
