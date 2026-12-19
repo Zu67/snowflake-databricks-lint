@@ -3,7 +3,7 @@
 [![CI](https://github.com/Zu67/snowflake-databricks-lint/actions/workflows/ci.yml/badge.svg)](https://github.com/Zu67/snowflake-databricks-lint/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/sfdb-lint.svg)](https://pypi.org/project/sfdb-lint/)
 [![Python versions](https://img.shields.io/pypi/pyversions/sfdb-lint.svg)](https://pypi.org/project/sfdb-lint/)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Zu67/snowflake-databricks-lint/blob/main/LICENSE)
 
 A SQL linter for teams moving **Snowflake** workloads — including **dbt** models — to **Databricks SQL**.
 
@@ -26,7 +26,7 @@ Syntax translation is the easy part of a Snowflake → Databricks move. The expe
 
 `sfdb-lint examples/dbt --dbt --summary` on a real incremental dbt project (Jinja `config` / `ref` / `source` / `{% for %}` / `{% if is_incremental() %}` included):
 
-![sfdb-lint --dbt --summary on examples/dbt](docs/demo.svg)
+![sfdb-lint --dbt --summary on examples/dbt](https://raw.githubusercontent.com/Zu67/snowflake-databricks-lint/main/docs/demo.svg)
 
 Regenerate the visual with `python scripts/render_demo.py`.
 
@@ -280,11 +280,11 @@ SARIF for GitHub code scanning:
     sarif_file: sfdb-lint.sarif
 ```
 
-A full copy lives in [`examples/github-action.yml`](examples/github-action.yml). This repo's workflow runs ruff + pytest + a CLI smoke on `examples/` and `examples/dbt/`.
+A full copy lives in [`examples/github-action.yml`](https://github.com/Zu67/snowflake-databricks-lint/blob/main/examples/github-action.yml). This repo's workflow runs ruff + pytest + a CLI smoke on `examples/` and `examples/dbt/`.
 
 ### pre-commit
 
-This repository ships [`.pre-commit-hooks.yaml`](.pre-commit-hooks.yaml). In a warehouse repo:
+This repository ships [`.pre-commit-hooks.yaml`](https://github.com/Zu67/snowflake-databricks-lint/blob/main/.pre-commit-hooks.yaml). In a warehouse repo:
 
 ```yaml
 repos:
@@ -331,4 +331,4 @@ Rule design bar: quote the Snowflake behavior, quote the Databricks behavior, sa
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](https://github.com/Zu67/snowflake-databricks-lint/blob/main/LICENSE).
