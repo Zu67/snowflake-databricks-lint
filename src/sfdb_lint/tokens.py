@@ -19,16 +19,22 @@ def token_name(token: Token) -> str:
     return token.text.upper()
 
 
+_IDENT_TOKEN_NAMES = frozenset(
+    {
+        "VAR",
+        "IDENTIFIER",
+        "TABLE_ALIAS",
+        "COLUMN",
+        "SCHEMA",
+        "DATABASE",
+        "CATALOG",
+    }
+)
+
+
 def is_ident(token: Token) -> bool:
-    return token.token_type in {
-        TokenType.VAR,
-        TokenType.IDENTIFIER,
-        TokenType.TABLE_ALIAS,
-        TokenType.COLUMN,
-        TokenType.SCHEMA,
-        TokenType.DATABASE,
-        TokenType.CATALOG,
-    } or token.token_type.name in {"VAR", "IDENTIFIER"}
+    """True for identifier-like tokens. Names only: sqlglot TokenType members vary by version."""
+    return token.token_type.name in _IDENT_TOKEN_NAMES
 
 
 @dataclass(frozen=True, slots=True)

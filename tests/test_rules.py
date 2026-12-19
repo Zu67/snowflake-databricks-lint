@@ -35,6 +35,29 @@ def test_variant_colon_and_get_path():
     assert found.count("SFDB002") >= 2
 
 
+def test_variant_colon_line_is_the_payload_line():
+    sql = """SELECT
+    payload:customer.id::STRING AS customer_id,
+    GET_PATH(payload, 'items[0].sku') AS first_sku
+FROM events;
+"""
+    hits = _by_code(sql, "SFDB002")
+    colon = [h for h in hits if "payload:" in sql.splitlines()[h.line - 1]]
+    assert colon, [(h.line, h.col, sql.splitlines()[h.line - 1]) for h in hits]
+    assert colon[0].line == 2
+    get_path = [h for h in hits if "GET_PATH" in sql.splitlines()[h.line - 1]]
+    assert get_path
+    assert get_path[0].line == 3
+
+
+def test_variant_colon_skips_bind_variables():
+    assert _by_code("SELECT :bind FROM t WHERE id = :id;", "SFDB002") == []
+    sql = "SELECT payload:user FROM t WHERE id = :id;"
+    hits = _by_code(sql, "SFDB002")
+    assert len(hits) == 1
+    assert "payload:" in sql[hits[0].span.start : hits[0].span.end]
+
+
 def test_iff_fix():
     sql = "SELECT IFF(a > 0, 1, 0) FROM t;"
     hits = _by_code(sql, "SFDB003")

@@ -18,6 +18,29 @@ def test_readme_leads_with_launch_copy() -> None:
     assert "sqlglot" in text
     assert "Lakebridge" in text
     assert "pypi.org/project/sfdb-lint" in text
+    heading = text.split("## ", 1)[1].split("\n", 1)[0]
+    assert heading == "Silent Semantic Diffs Caught"
+    for code in ("SFDB001", "SFDB002", "SFDB005", "SFDB006", "SFDB018", "SFDB029"):
+        assert code in text.split("## Install", 1)[0]
+    assert "docs/demo.svg" in text
+    assert "payload:user.id::string" in text
+
+
+def test_demo_svg_is_generated_from_dbt_summary() -> None:
+    from sfdb_lint.docs import render_demo_svg
+
+    svg_path = README.parent / "docs" / "demo.svg"
+    assert svg_path.is_file(), "docs/demo.svg is missing; run python scripts/render_demo.py"
+    actual = svg_path.read_text(encoding="utf-8")
+    expected = render_demo_svg()
+    assert actual == expected, (
+        "docs/demo.svg is out of date. Run `python scripts/render_demo.py` and commit the result."
+    )
+    assert "sfdb-lint examples/dbt --dbt --summary" in actual
+    assert "Migration backlog" in actual
+    assert "SFDB005" in actual
+    assert "SFDB029" in actual
+    assert "<svg" in actual
 
 
 def test_readme_rule_table_is_generated_from_registry() -> None:

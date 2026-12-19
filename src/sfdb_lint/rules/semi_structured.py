@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from sqlglot import exp
+from sqlglot.tokens import TokenType
 
 from sfdb_lint.models import Finding, Severity, TextEdit
 from sfdb_lint.rules.base import LintContext, Rule
-from sfdb_lint.tokens import find_calls
+from sfdb_lint.tokens import find_calls, is_ident
 
 
 class VariantColonRule(Rule):
@@ -46,11 +47,44 @@ class VariantColonRule(Rule):
     def check(self, ctx: LintContext) -> list[Finding]:
         findings: list[Finding] = []
         seen: set[int] = set()
+        tokens = ctx.tokens
+
+        # sqlglot's JSONExtract nodes often have empty meta, so a colon token
+        # plus its left-hand identifier is the reliable span (`payload:user`).
+        # Skip bind variables (`:id`, `WHERE x = :id`) which have no ident on
+        # the left of the colon.
+        for i, tok in enumerate(tokens):
+            if tok.token_type != TokenType.COLON:
+                continue
+            prev = tokens[i - 1] if i else None
+            if prev is None:
+                continue
+            if not (is_ident(prev) or prev.token_type in {TokenType.R_PAREN, TokenType.R_BRACKET}):
+                continue
+            if tok.start in seen or prev.start in seen:
+                continue
+            seen.add(tok.start)
+            seen.add(prev.start)
+            findings.append(
+                ctx.finding(
+                    self,
+                    ctx.span_offsets(prev.start, tok.end + 1),
+                    message=(
+                        self.message + " This colon-path was parsed from Snowflake `:`. "
+                        "Confirm the left-hand side is VARIANT on Databricks, not a JSON string."
+                    ),
+                )
+            )
+
+        def _overlaps(span_start: int, span_end: int) -> bool:
+            return any(span_start < f.span.end and f.span.start < span_end for f in findings)
 
         for stmt in ctx.statements:
             for node in stmt.find_all(exp.JSONExtract, exp.JSONExtractScalar):
                 span = ctx.span_node(node)
-                if span.start in seen:
+                if span.start in seen or _overlaps(span.start, span.end):
+                    continue
+                if span.start == 0 and span.end <= 1:
                     continue
                 seen.add(span.start)
                 requires_json = bool(

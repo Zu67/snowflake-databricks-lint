@@ -19,7 +19,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-JinjaKind = Literal["comment", "statement", "expression", "collapse"]
+JinjaKind = Literal["comment", "statement", "expression", "collapse", "select", "separator"]
 
 _STMT_OPEN = "{%"
 _EXPR_OPEN = "{{"
@@ -208,6 +208,10 @@ def _match_block_chains(spans: tuple[JinjaSpan, ...]) -> list[_IfChain]:
         "filter": "filter",
         "block": "block",
         "raw": "raw",
+        "docs": "docs",
+        "snapshot": "snapshot",
+        "test": "test",
+        "materialization": "materialization",
     }
     closers = {
         "endif": "if",
@@ -218,6 +222,10 @@ def _match_block_chains(spans: tuple[JinjaSpan, ...]) -> list[_IfChain]:
         "endfilter": "filter",
         "endblock": "block",
         "endraw": "raw",
+        "enddocs": "docs",
+        "endsnapshot": "snapshot",
+        "endtest": "test",
+        "endmaterialization": "materialization",
     }
     for span in spans:
         if span.kind != "statement":
@@ -265,13 +273,48 @@ def _plan_spans(text: str, spans: tuple[JinjaSpan, ...]) -> tuple[JinjaSpan, ...
     * Block if/else whose bodies are clauses (``WHERE``, ``AND``, …) keep the
       ``if`` body and space-fill the alternatives so a second WHERE does not
       appear.
+    * ``{% docs %}`` / ``{% enddocs %}`` (prose, not SQL) is space-filled whole.
+    * ``{% macro %}`` / ``{% call %}`` / block ``{% set %}`` bodies that are
+      expressions become ``SELECT <body>``; a following statement is split with
+      ``;`` so the model still parses.
     """
     chains = _match_block_chains(spans)
     identifier_ranges: list[tuple[int, int]] = []
     space_ranges: list[tuple[int, int]] = []
+    rewritten: list[JinjaSpan] = []
 
     for chain in chains:
-        if chain.kind != "if" or chain.endif_span is None:
+        if chain.endif_span is None:
+            continue
+        if chain.kind == "docs":
+            space_ranges.append((chain.if_span.start, chain.endif_span.end))
+            continue
+        if chain.kind in {"macro", "call", "set", "filter"}:
+            body = text[chain.if_span.end : chain.endif_span.start]
+            rest = text[chain.endif_span.end :]
+            body_is_stmt = _looks_like_statement(body)
+            body_is_expr = bool(body.strip()) and not body_is_stmt
+            next_is_stmt = _looks_like_statement(rest)
+            if body_is_expr:
+                rewritten.append(
+                    JinjaSpan(
+                        start=chain.if_span.start,
+                        end=chain.if_span.end,
+                        kind="select",
+                        text=chain.if_span.text,
+                    )
+                )
+            if (body_is_stmt or body_is_expr) and next_is_stmt:
+                rewritten.append(
+                    JinjaSpan(
+                        start=chain.endif_span.start,
+                        end=chain.endif_span.end,
+                        kind="separator",
+                        text=chain.endif_span.text,
+                    )
+                )
+            continue
+        if chain.kind != "if":
             continue
         has_alt = chain.else_span is not None or bool(chain.elifs)
         if not has_alt:
@@ -296,22 +339,27 @@ def _plan_spans(text: str, spans: tuple[JinjaSpan, ...]) -> tuple[JinjaSpan, ...
     def _inside(start: int, end: int) -> bool:
         return any(start >= a and end <= b for a, b in covered)
 
-    for start, end in identifier_ranges:
-        if _inside(start, end):
-            continue
-        planned.append(JinjaSpan(start=start, end=end, kind="collapse", text=text[start:end]))
-        covered.append((start, end))
+    def _take(span: JinjaSpan) -> None:
+        if _inside(span.start, span.end):
+            return
+        planned.append(span)
+        covered.append((span.start, span.end))
 
+    # Larger covering ranges first so nested tags inside `{% docs %}` are skipped.
+    space_ranges.sort(key=lambda r: (r[0], -(r[1] - r[0])))
     for start, end in space_ranges:
-        if _inside(start, end):
-            continue
-        planned.append(JinjaSpan(start=start, end=end, kind="comment", text=text[start:end]))
-        covered.append((start, end))
+        _take(JinjaSpan(start=start, end=end, kind="comment", text=text[start:end]))
+
+    identifier_ranges.sort(key=lambda r: (r[0], -(r[1] - r[0])))
+    for start, end in identifier_ranges:
+        _take(JinjaSpan(start=start, end=end, kind="collapse", text=text[start:end]))
+
+    rewritten.sort(key=lambda s: s.start)
+    for span in rewritten:
+        _take(span)
 
     for span in spans:
-        if _inside(span.start, span.end):
-            continue
-        planned.append(span)
+        _take(span)
 
     planned.sort(key=lambda s: s.start)
     return tuple(planned)
@@ -353,11 +401,37 @@ def _same_len_separator(text: str) -> str:
     return "".join(out)
 
 
+_SELECT_KW = "SELECT"
+
+
+def _same_len_select(text: str) -> str:
+    """Turn a Jinja tag into ``SELECT`` plus spaces so an expression body parses."""
+    non_nl = sum(1 for ch in text if ch != "\n")
+    if non_nl < len(_SELECT_KW):
+        return _same_len_spaces(text)
+    out: list[str] = []
+    placed = 0
+    for ch in text:
+        if ch == "\n":
+            out.append("\n")
+            continue
+        if placed < len(_SELECT_KW):
+            out.append(_SELECT_KW[placed])
+            placed += 1
+        else:
+            out.append(" ")
+    return "".join(out)
+
+
 def _replacement_for(span: JinjaSpan) -> str:
     if span.kind == "comment":
         return _same_len_spaces(span.text)
     if span.kind == "collapse":
         return _same_len_identifier(span.text)
+    if span.kind == "select":
+        return _same_len_select(span.text)
+    if span.kind == "separator":
+        return _same_len_separator(span.text)
     if span.kind == "statement":
         kw = _statement_keyword(span.text)
         if kw in {"else", "elif"}:

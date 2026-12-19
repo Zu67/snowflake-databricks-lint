@@ -44,6 +44,16 @@ class LintContext:
         meta = node.meta or {}
         if "start" in meta and "end" in meta:
             return self.source.span(int(meta["start"]), int(meta["end"]) + 1)
+        starts: list[int] = []
+        ends: list[int] = []
+        for child in node.walk():
+            child_meta = child.meta or {}
+            if "start" in child_meta:
+                starts.append(int(child_meta["start"]))
+            if "end" in child_meta:
+                ends.append(int(child_meta["end"]))
+        if starts and ends:
+            return self.source.span(min(starts), max(ends) + 1)
         if "line" in meta and "col" in meta:
             start = self.source.offset_at(int(meta["line"]), int(meta["col"]))
             return self.source.span(start, min(len(self.text), start + 1))
