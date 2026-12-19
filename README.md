@@ -1,43 +1,64 @@
 # sfdb-lint
 
-A SQL linter for teams moving **Snowflake** workloads to **Databricks SQL** (and, with caveats, Spark SQL).
+[![CI](https://github.com/Zu67/snowflake-databricks-lint/actions/workflows/ci.yml/badge.svg)](https://github.com/Zu67/snowflake-databricks-lint/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/sfdb-lint.svg)](https://pypi.org/project/sfdb-lint/)
+[![Python versions](https://img.shields.io/pypi/pyversions/sfdb-lint.svg)](https://pypi.org/project/sfdb-lint/)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-It parses Snowflake SQL with [sqlglot](https://github.com/tobymao/sqlglot), then flags constructs that will not run on Databricks, or that will run and **quietly return different results**. Where a rewrite is mechanical and semantically honest, it can apply it with `--fix`. Where sqlglot's Snowflake→Databricks transpile is known to be wrong — `FLATTEN` becoming `EXPLODE(input => ...)`, `HASH()` left in place, `TIMESTAMP_TZ` folded to `TIMESTAMP` — the tool says so instead of emitting a false sense of safety.
+A SQL linter for teams moving **Snowflake** workloads — including **dbt** models — to **Databricks SQL**.
+
+It parses Snowflake SQL with [sqlglot](https://github.com/tobymao/sqlglot), then flags constructs that will not run on Databricks, or that will run and **quietly return different results**. dbt Jinja (`{{ ref() }}`, `{{ config() }}`, `{% if %}`, macros) is masked automatically, so ordinary models lint in CI instead of failing with a parse error.
 
 This is a review aid, not a warehouse migrator. It will not move data, rewrite whole ETL graphs, or invent Lakeflow pipelines from Snowflake tasks.
 
-## Why it exists
+## Silent semantic diffs
 
-Syntax translation is the easy part of a Snowflake → Databricks move, and several tools already do it. The expensive failures are semantic:
+Syntax translation is the easy part of a Snowflake → Databricks move. The expensive failures are queries that **run and return the wrong answer**:
 
-- `DATEDIFF(month, '2021-01-31', '2021-02-01')` is **1** in Snowflake (calendar parts) and **0** elapsed months in Databricks' 3-arg `datediff`.
-- `ORDER BY ts` is `NULLS LAST` on Snowflake ASC and `NULLS FIRST` on Spark, which flips `QUALIFY ROW_NUMBER() ... = 1` "latest row" models as soon as `ts` is nullable.
-- `HASH(customer_id, email)` is a stable 64-bit Snowflake function. Spark `hash()` is 32-bit Murmur3. The SQL runs. Every SCD2 key changes.
-- `col:path` on a VARCHAR of JSON is implicit `PARSE_JSON` in Snowflake. Databricks `:` is VARIANT-only.
+| Snowflake | Databricks | Why it hurts |
+| --- | --- | --- |
+| `DATEDIFF(month, '2021-01-31', '2021-02-01')` is **1** (calendar parts) | 3-arg `datediff` counts elapsed units → **0** | Tenure, billing windows, SCD2 intervals |
+| `ORDER BY ts` ASC is `NULLS LAST` | Spark ASC is `NULLS FIRST` | `QUALIFY ROW_NUMBER() ... = 1` “latest row” flips when `ts` is nullable |
+| `HASH(customer_id, email)` is a stable 64-bit function | Spark `hash()` is 32-bit Murmur3 | The SQL runs. Every SCD2 key changes |
+| `col:path` on a VARCHAR of JSON is implicit `PARSE_JSON` | Databricks `:` is VARIANT-only | Runtime error, or NULLs where Snowflake had values |
+| `FLATTEN` / `LATERAL FLATTEN` | No `SEQ`/`KEY`/`PATH`/`INDEX`/`THIS` schema | The query will not run |
 
 `sfdb-lint` is built so a data platform team can put those checks in CI, the same way they already run ruff on Python.
-
-## Requirements
-
-- Python 3.10+
-- sqlglot 26+ (pulled in as a dependency)
 
 ## Install
 
 ```bash
-pip install -e .
-# or, from git:
-pip install "sfdb-lint @ git+https://github.com/Zu67/snowflake-databricks-lint.git"
+pip install sfdb-lint
+# or, no install:
+uvx sfdb-lint --help
 ```
 
-The PyPI name `sfdb-lint` is reserved by this project but the package is not published from this repository. Install from source or git.
+Requires Python 3.10+. sqlglot 26+ is pulled in as a dependency.
+
+## 60-second example (no warehouse)
+
+After `pip install sfdb-lint`:
+
+```bash
+echo "SELECT DATEDIFF(month, '2021-01-31', '2021-02-01'), HASH(id) FROM t" | sfdb-lint -
+```
+
+From a checkout of this repo, lint the bundled Snowflake SQL and dbt models:
+
+```bash
+pip install -e .
+sfdb-lint examples examples/dbt --summary
+```
+
+That last command is the migration-backlog view: findings grouped by rule and by file, zero warehouse required. `examples/dbt/` is ordinary Jinja (`config`, `ref`, `source`, incremental `{% if %}`, loops, macros) mixed with the traps above — none of it should emit `SFDB000`.
 
 ## Quickstart
 
 ```bash
 sfdb-lint path/to/sql/          # directory, recursive *.sql
-sfdb-lint models/fct_orders.sql
-sfdb-lint examples --format text
+sfdb-lint models/               # dbt models; Jinja is handled automatically
+sfdb-lint models --summary      # triage hundreds of models
+sfdb-lint models --dbt          # same, explicit --dialect dbt
 echo "SELECT IFF(a,1,0)" | sfdb-lint - --stdin-filename snippet.sql
 ```
 
@@ -47,9 +68,10 @@ Python, including notebooks:
 from sfdb_lint import lint_sql
 
 sql = """
+{{ config(materialized='table') }}
 SELECT IFF(status = 'active', 1, 0) AS is_active,
        DATEDIFF(month, start_date, CURRENT_DATE()) AS tenure
-FROM subscriptions
+FROM {{ ref('subscriptions') }}
 QUALIFY ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY start_date DESC) = 1;
 """
 
@@ -59,7 +81,26 @@ for finding in lint_sql(sql, filename="subscriptions.sql"):
         print("  ", finding.suggestion)
 ```
 
-`lint_path("models/")` does the same over a directory.
+`lint_path("models/")` does the same over a directory. Line numbers in findings point at the original file, including through Jinja.
+
+JSON (`--format json`) is a list of finding objects (code, severity, span, explanation, optional fix). SARIF (`--format sarif`) is SARIF 2.1.0 for GitHub code scanning. `--summary --format json` is a backlog object (`by_rule`, `by_file`).
+
+Exit codes: `0` if there are no findings at or above `--fail-on` (default `error`), `1` otherwise. `--exit-zero` is available for report-only jobs.
+
+## How it compares
+
+Fair, not marketing. Use the tool that matches the job.
+
+| | **sfdb-lint** | **sqlglot** | **Databricks Lakebridge** |
+| --- | --- | --- | --- |
+| Job | CI linter for Snowflake → Databricks traps | Parser / transpiler library | Migration toolkit (analyze, transpile, recon) |
+| Silent semantic diffs (`HASH`, `DATEDIFF`, `NULLS`, `:` on VARCHAR, …) | First-class rules with explanations | Transpile can emit SQL that runs with **different results** (`HASH` left in place, `TIMESTAMP_TZ` → `TIMESTAMP`, `FLATTEN` → `EXPLODE(input => ...)`) | Conversion-oriented; optional warehouse validation of transpiled SQL |
+| Ordinary dbt Jinja models | Masked automatically (`--dbt` / `--dialect dbt` if you want it explicit) | No templating | dbt repointing is a conversion step, not a CI lint |
+| `--fix` | Only mechanical, reviewable rewrites | Whole-file `transpile(..., write="databricks")` | Full conversion pipeline |
+| GitHub Action / SARIF / pre-commit | Yes | Library only | Not a drop-in CI linter |
+| Warehouse required | No | No | Optional for validation; typical install is workspace-oriented |
+
+sqlglot is a dependency, not a competitor: `sfdb-lint` parses with it, then refuses to pretend its Snowflake → Databricks transpile is a safe `--fix`. Lakebridge is the right tool to **convert** a warehouse. `sfdb-lint` is the right tool to **keep converted (and still-templated dbt) SQL honest in CI**.
 
 ## Example output
 
@@ -75,9 +116,26 @@ examples/scd2_customers.sql:21:12: SFDB029 warning: Snowflake HASH() is a 64-bit
   help: Do not replace HASH() expecting equal values. For new fingerprints use xxhash64 ...
 ```
 
-JSON (`--format json`) is a list of finding objects (code, severity, span, explanation, optional fix). SARIF (`--format sarif`) is SARIF 2.1.0 for GitHub code scanning.
+`--summary` collapses that into a backlog:
 
-Exit codes: `0` if there are no findings at or above `--fail-on` (default `error`), `1` otherwise. `--exit-zero` is available for report-only jobs.
+```
+Migration backlog
+=================
+Files scanned: 412
+Files with findings: 87
+Findings: 214 (12 error, 180 warning, 22 info)
+
+By rule
+-------
+SFDB005    64  warning   datediff  (40 files)
+SFDB018    41  warning   null-ordering  (28 files)
+SFDB029    28  warning   hash  (19 files)
+...
+
+By file
+-------
+models/marts/fct_orders.sql  8 (2 error, 6 warning)  SFDB001, SFDB005x3, ...
+```
 
 ## Rules
 
@@ -173,7 +231,7 @@ sfdb-lint models --select SFDB003,SFDB007,SFDB031 --fail-on info
 | SFDB026 | `CLONE` → `DEEP CLONE` |
 | SFDB030 | `EQUAL_NULL(a, b)` → `(a <=> b)` |
 
-`--fix` is **not** `sqlglot.transpile(..., write="databricks")` on the whole file. That path silently maps `TIMESTAMP_TZ` → `TIMESTAMP`, `FLATTEN` → `EXPLODE(input => ...)`, and `HASH` → `HASH`. Those are reported, not applied.
+`--fix` is **not** `sqlglot.transpile(..., write="databricks")` on the whole file. That path silently maps `TIMESTAMP_TZ` → `TIMESTAMP`, `FLATTEN` → `EXPLODE(input => ...)`, and `HASH` → `HASH`. Those are reported, not applied. Jinja in the file is left intact.
 
 ## Configuration
 
@@ -184,23 +242,40 @@ sfdb-lint models --select SFDB003,SFDB007,SFDB031 --fail-on info
 select = ["ALL"]
 ignore = ["SFDB017"]      # identifier-case, if you already lowercase everything
 fail-on = "error"         # error | warning | info | none
+dialect = "dbt"           # optional; default snowflake with automatic Jinja masking
+jinja = "auto"            # auto | on | off
 ```
 
-CLI flags override the file: `--select`, `--ignore`, `--fail-on`, `--config path/to/pyproject.toml`.
+CLI flags override the file: `--select`, `--ignore`, `--fail-on`, `--dbt` / `--dialect dbt`, `--no-jinja`, `--config path/to/pyproject.toml`.
+
+Walking a directory skips `target/` and `dbt_packages/` (dbt compile/deps output). Pass an explicit file to lint something in those trees.
 
 ## CI
 
-GitHub Actions (this repo's workflow runs ruff + pytest + a CLI smoke on `examples/`). Downstream:
+Reusable GitHub Action (this repository **is** the action):
 
 ```yaml
-- run: pip install "sfdb-lint @ git+https://github.com/Zu67/snowflake-databricks-lint.git"
-- run: sfdb-lint warehouse/sql --format sarif -o sfdb-lint.sarif
+- uses: actions/checkout@v4
+- uses: Zu67/snowflake-databricks-lint@v0.1.0
+  with:
+    path: models
+    extra-args: --summary
+```
+
+SARIF for GitHub code scanning:
+
+```yaml
+- uses: Zu67/snowflake-databricks-lint@v0.1.0
+  with:
+    path: models
+    format: sarif
+    extra-args: -o sfdb-lint.sarif
 - uses: github/codeql-action/upload-sarif@v3
   with:
     sarif_file: sfdb-lint.sarif
 ```
 
-A full copy lives in [`examples/github-action.yml`](examples/github-action.yml).
+A full copy lives in [`examples/github-action.yml`](examples/github-action.yml). This repo's workflow runs ruff + pytest + a CLI smoke on `examples/` and `examples/dbt/`.
 
 ### pre-commit
 
@@ -209,7 +284,7 @@ This repository ships [`.pre-commit-hooks.yaml`](.pre-commit-hooks.yaml). In a w
 ```yaml
 repos:
   - repo: https://github.com/Zu67/snowflake-databricks-lint
-    rev: v0.1.0   # pin a tag / SHA
+    rev: v0.1.0
     hooks:
       - id: sfdb-lint
 ```
@@ -218,15 +293,18 @@ repos:
 
 ```
 src/sfdb_lint/          # library + CLI
+  jinja.py              # length-preserving dbt/Jinja masker
   rules/                # one class per SFDB code, registered in rules/__init__.py
-  formatters/           # text (ruff-like), JSON, SARIF
+  formatters/           # text (ruff-like), JSON, SARIF, --summary
 examples/               # realistic Snowflake SQL used as a smoke target
+examples/dbt/           # ordinary dbt models (Jinja + real traps)
 tests/fixtures/         # one .sql file per rule
+action.yml              # reusable GitHub Action
 ```
 
 ## Accuracy notes (read before you trust a clean report)
 
-- Parsing is Snowflake-dialect sqlglot. Snowflake Scripting (`BEGIN … END`, `LET`, `LOOP`), Jinja, and dbt macros will produce `SFDB000` or be only partially analyzed. Token-based rules still run on the raw text.
+- Parsing is Snowflake-dialect sqlglot. dbt Jinja is masked in place (same length, same newlines) so line numbers stay honest; both branches of a statement-level `{% if %}/{% else %}` are linted. `--no-jinja` disables that. Snowflake Scripting (`BEGIN … END`, `LET`, `LOOP`) will still produce `SFDB000` or be only partially analyzed. Token-based rules still run on the text.
 - `GET(array, i)` is 0-based in Snowflake and `element_at` is 1-based in Spark. SFDB002 warns; it cannot see types.
 - `SPLIT` on Databricks is a Java regex. `SPLIT_TO_TABLE` delimiters are literals. SFDB022 mentions this; it cannot rewrite `|` safely.
 - Identity columns on Databricks are Delta/UC-only and may gap. SFDB010 is a warning for `IDENTITY`, an error for `AUTOINCREMENT`.

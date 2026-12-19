@@ -16,6 +16,8 @@ else:
 
 FailOn = Literal["error", "warning", "info", "none"]
 OutputFormat = Literal["text", "json", "sarif"]
+JinjaMode = Literal["auto", "on", "off"]
+Dialect = Literal["snowflake", "dbt"]
 
 ALL_SENTINEL = "ALL"
 
@@ -27,6 +29,8 @@ class Config:
     fail_on: FailOn = "error"
     exclude: tuple[str, ...] = ()
     sql_globs: tuple[str, ...] = ("**/*.sql",)
+    jinja: JinjaMode = "auto"
+    dialect: Dialect = "snowflake"
 
     def allows(self, code: str) -> bool:
         selected = self.select
@@ -40,6 +44,8 @@ class Config:
         select: list[str] | None = None,
         ignore: list[str] | None = None,
         fail_on: FailOn | None = None,
+        jinja: JinjaMode | None = None,
+        dialect: Dialect | None = None,
     ) -> Config:
         cfg = self
         if select:
@@ -51,6 +57,12 @@ class Config:
             )
         if fail_on:
             cfg = replace(cfg, fail_on=fail_on)
+        if dialect:
+            cfg = replace(cfg, dialect=dialect)
+            if dialect == "dbt" and jinja is None and cfg.jinja == "auto":
+                cfg = replace(cfg, jinja="on")
+        if jinja:
+            cfg = replace(cfg, jinja=jinja)
         return cfg
 
 
@@ -72,12 +84,24 @@ def config_from_mapping(data: dict[str, Any]) -> Config:
         raise ValueError(f"invalid fail-on value: {fail_on}")
     exclude = tuple(_as_str_list(data.get("exclude")))
     sql_globs = _as_str_list(data.get("src")) or ["**/*.sql"]
+    dialect_raw = str(data.get("dialect") or "snowflake").lower()
+    if dialect_raw not in {"snowflake", "dbt"}:
+        raise ValueError(f"invalid dialect value: {dialect_raw}")
+    jinja_raw = str(data.get("jinja") or ("on" if dialect_raw == "dbt" else "auto")).lower()
+    if jinja_raw in {"true", "1", "yes"}:
+        jinja_raw = "on"
+    elif jinja_raw in {"false", "0", "no"}:
+        jinja_raw = "off"
+    if jinja_raw not in {"auto", "on", "off"}:
+        raise ValueError(f"invalid jinja value: {jinja_raw}")
     return Config(
         select=frozenset(s.upper() for s in select),
         ignore=frozenset(s.upper() for s in ignore),
         fail_on=fail_on,  # type: ignore[arg-type]
         exclude=exclude,
         sql_globs=tuple(sql_globs),
+        jinja=jinja_raw,  # type: ignore[arg-type]
+        dialect=dialect_raw,  # type: ignore[arg-type]
     )
 
 

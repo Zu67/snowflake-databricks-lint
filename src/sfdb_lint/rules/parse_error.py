@@ -11,13 +11,18 @@ class ParseErrorRule(Rule):
     severity = Severity.ERROR
     message = "Snowflake SQL could not be fully parsed; later rules may have missed issues in this statement"
     explanation = (
-        "sfdb-lint uses sqlglot's Snowflake dialect. When a statement cannot be parsed, "
-        "the linter still runs token-based rules on the raw text, but AST-backed checks "
-        "(MERGE shape, type names, window ORDER BY, and so on) may not fire. Fix the "
-        "syntax or isolate vendor-specific scripting (Snowflake Scripting BEGIN/END, "
-        "Jinja, dbt macros) before treating a clean report as complete."
+        "sfdb-lint uses sqlglot's Snowflake dialect. dbt Jinja (``{{ ref() }}``, "
+        "``{% if %}``, macros, ``{# comments #}``) is masked automatically before "
+        "parse, so ordinary dbt models should not hit this rule. When a statement "
+        "still cannot be parsed, the linter runs token-based rules on the text, but "
+        "AST-backed checks (MERGE shape, type names, window ORDER BY, and so on) may "
+        "not fire. Remaining causes are usually Snowflake Scripting (BEGIN/END, LET, "
+        "LOOP) or SQL that is not valid Snowflake."
     )
-    suggestion = "Split mixed scripting/templating out of .sql files, or rewrite the statement into standard Snowflake SQL."
+    suggestion = (
+        "Fix the Snowflake syntax, or isolate Snowflake Scripting blocks. dbt Jinja "
+        "does not need to be removed; use --no-jinja only to debug the masker."
+    )
     references = ("https://github.com/tobymao/sqlglot",)
 
     def check(self, ctx: LintContext) -> list[Finding]:

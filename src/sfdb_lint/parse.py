@@ -42,11 +42,12 @@ def _issue_from_error_dict(source: Source, err: dict[str, object]) -> ParseIssue
 
 def parse_snowflake(source: Source) -> ParsedFile:
     """Parse Snowflake SQL, recovering as many statements as possible."""
+    sql = source.lint_text
     issues: list[ParseIssue] = []
     statements: list[exp.Expression] = []
     try:
         parsed = parse(
-            source.text,
+            sql,
             read="snowflake",
             error_level=ErrorLevel.IMMEDIATE,
         )
@@ -56,7 +57,7 @@ def parse_snowflake(source: Source) -> ParsedFile:
             issues.append(_issue_from_error_dict(source, err))
         try:
             parsed = parse(
-                source.text,
+                sql,
                 read="snowflake",
                 error_level=ErrorLevel.IGNORE,
             )

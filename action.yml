@@ -1,0 +1,49 @@
+name: sfdb-lint
+description: Lint Snowflake SQL for silent Snowflake → Databricks semantic diffs
+author: sfdb-lint contributors
+branding:
+  icon: search
+  color: blue
+
+inputs:
+  path:
+    description: Files or directories to lint (space-separated)
+    required: false
+    default: "."
+  fail-on:
+    description: Minimum severity that fails the job (error, warning, info, none)
+    required: false
+    default: "error"
+  format:
+    description: Output format (text, json, sarif)
+    required: false
+    default: "text"
+  extra-args:
+    description: Extra arguments passed to sfdb-lint (for example --summary --dbt)
+    required: false
+    default: ""
+  python-version:
+    description: Python version to install
+    required: false
+    default: "3.12"
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install sfdb-lint
+      shell: bash
+      run: python -m pip install --upgrade pip && pip install "${{ github.action_path }}"
+
+    - name: Run sfdb-lint
+      shell: bash
+      run: >
+        sfdb-lint ${{ inputs.path }}
+        --fail-on ${{ inputs.fail-on }}
+        --format ${{ inputs.format }}
+        --no-color
+        ${{ inputs.extra-args }}
