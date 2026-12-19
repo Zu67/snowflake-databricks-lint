@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from sfdb_lint.api import lint_sql
 from sfdb_lint.engine import apply_fixes, lint_source
 from sfdb_lint.jinja import mask_jinja
@@ -262,6 +264,56 @@ SELECT {{ scd_hash(['id','email']) }} AS h FROM {{ ref('t') }}
     _assert_layout(sql, result.text)
     assert result.text.lstrip().startswith("SELECT")
     assert ";" in result.text
+
+
+@pytest.mark.parametrize(
+    "verb,body",
+    [
+        ("GRANT", "GRANT SELECT ON TABLE {{ this }} TO ROLE analyst"),
+        ("TRUNCATE", "TRUNCATE TABLE {{ ref('events') }}"),
+        ("USE", "USE SCHEMA {{ target.schema }}"),
+    ],
+)
+def test_statement_macro_not_select_prefixed(verb: str, body: str) -> None:
+    sql = (
+        f"{{% macro do_{verb.lower()}() %}}\n"
+        f"    {body}\n"
+        "{% endmacro %}\n"
+        "SELECT HASH(id) FROM {{ ref('t') }}\n"
+    )
+    findings = lint_sql(sql, filename=f"{verb.lower()}_macro.sql")
+    codes = {f.code for f in findings}
+    assert "SFDB000" not in codes, findings
+    assert "SFDB029" in codes
+    masked = mask_jinja(sql).text
+    assert f"SELECT {verb}" not in masked
+    assert verb in masked
+    assert ";" in masked
+
+
+@pytest.mark.parametrize(
+    "verb,body",
+    [
+        ("GRANT", "GRANT SELECT ON TABLE {{ this }} TO ROLE analyst"),
+        ("TRUNCATE", "TRUNCATE TABLE {{ ref('events') }}"),
+        ("USE", "USE SCHEMA {{ target.schema }}"),
+    ],
+)
+def test_statement_call_not_select_prefixed(verb: str, body: str) -> None:
+    sql = (
+        "{% call statement('ddl') %}\n"
+        f"    {body}\n"
+        "{% endcall %}\n"
+        "SELECT HASH(id) FROM {{ ref('t') }}\n"
+    )
+    findings = lint_sql(sql, filename=f"{verb.lower()}_call.sql")
+    codes = {f.code for f in findings}
+    assert "SFDB000" not in codes, findings
+    assert "SFDB029" in codes
+    masked = mask_jinja(sql).text
+    assert f"SELECT {verb}" not in masked
+    assert verb in masked
+    assert ";" in masked
 
 
 def test_snapshot_unique_key_list() -> None:

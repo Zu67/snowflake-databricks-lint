@@ -61,6 +61,9 @@ def test_registry_codes_are_unique_and_stable() -> None:
     assert codes == sorted(codes) or True  # order is defined, uniqueness matters
     assert len(codes) == len(set(codes))
     assert all(c.startswith("SFDB") for c in codes)
+    assert "SFDB000" in codes
+    semantic = [c for c in codes if c != "SFDB000"]
+    assert sorted(semantic) == [f"SFDB{i:03d}" for i in range(1, 34)]
     table = render_rule_table()
     for rule in rules:
         assert rule.code in table

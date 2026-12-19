@@ -57,7 +57,37 @@ class LintContext:
         if "line" in meta and "col" in meta:
             start = self.source.offset_at(int(meta["line"]), int(meta["col"]))
             return self.source.span(start, min(len(self.text), start + 1))
+        located = self._span_from_node_sql(node)
+        if located is not None:
+            return located
         return fallback or self.source.span(0, min(1, len(self.text)))
+
+    def _span_from_node_sql(self, node: exp.Expression) -> Span | None:
+        """Locate ``node.sql()`` in the source when sqlglot left no meta offsets.
+
+        Opaque ``Command`` nodes (``CREATE STREAM``, ``CREATE TASK``, …) otherwise
+        fall back to offset 0, which stays on line 1 after a dbt Jinja header.
+        """
+        try:
+            snippet = node.sql(dialect="snowflake")
+        except Exception:
+            snippet = str(node)
+        snippet = snippet.strip()
+        if len(snippet) < 4:
+            return None
+        haystack = self.text
+        idx = haystack.find(snippet)
+        if idx < 0:
+            idx = haystack.upper().find(snippet.upper())
+        if idx < 0:
+            lint = self.parsed.source.lint_text
+            if lint != haystack:
+                idx = lint.find(snippet)
+                if idx < 0:
+                    idx = lint.upper().find(snippet.upper())
+        if idx < 0:
+            return None
+        return self.source.span(idx, idx + len(snippet))
 
     def finding(
         self,

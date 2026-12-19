@@ -31,10 +31,64 @@ _DIRECTIVE_EXPR = frozenset({"config", "exceptions", "return", "log", "do"})
 # First word of a Jinja tag.
 _TAG_WORD = re.compile(r"[A-Za-z_]\w*")
 
-# Bodies that are whole statements (keep both if/else branches, split with `;`).
+# SQL statement verbs. Used so `{% macro %}` / `{% call %}` bodies that are
+# statements (GRANT, TRUNCATE, USE, …) are left alone, not wrapped in SELECT.
+_STMT_VERBS = (
+    "SELECT",
+    "WITH",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "MERGE",
+    "CREATE",
+    "ALTER",
+    "DROP",
+    "CALL",
+    "COPY",
+    "GRANT",
+    "REVOKE",
+    "TRUNCATE",
+    "USE",
+    "SHOW",
+    "DESCRIBE",
+    "DESC",
+    "EXPLAIN",
+    "BEGIN",
+    "COMMIT",
+    "ROLLBACK",
+    "SET",
+    "UNSET",
+    "PUT",
+    "GET",
+    "LIST",
+    "REMOVE",
+    "COMMENT",
+    "OPTIMIZE",
+    "VACUUM",
+    "ANALYZE",
+    "UNDROP",
+    "EXECUTE",
+)
 _STMT_START = re.compile(
-    r"^\s*(SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|CREATE|ALTER|DROP|CALL|COPY)\b",
+    r"^(?:" + "|".join(_STMT_VERBS) + r")\b",
     re.IGNORECASE,
+)
+
+# Macro/call bodies that are scalar SQL (HASH(...), (col / 100), CASE, …).
+_EXPR_START = re.compile(
+    r"""^(?:
+            \( |
+            CASE\b |
+            TRUE\b |
+            FALSE\b |
+            NULL\b |
+            ['"`] |
+            \d |
+            [-+~] |
+            \{\{ |
+            [A-Za-z_][\w$]*\s*\(
+        )""",
+    re.IGNORECASE | re.VERBOSE,
 )
 
 
@@ -259,8 +313,44 @@ def _match_block_chains(spans: tuple[JinjaSpan, ...]) -> list[_IfChain]:
     return done
 
 
+def _leading_sql(fragment: str) -> str:
+    """Strip leading whitespace, SQL comments, and Jinja comments."""
+    text = fragment
+    while True:
+        stripped = text.lstrip(" \t\r\f\v")
+        if stripped.startswith("\n"):
+            text = stripped[1:]
+            continue
+        if stripped.startswith("--"):
+            nl = stripped.find("\n")
+            text = "" if nl < 0 else stripped[nl + 1 :]
+            continue
+        if stripped.startswith("/*"):
+            end = stripped.find("*/")
+            text = "" if end < 0 else stripped[end + 2 :]
+            continue
+        if stripped.startswith("{#"):
+            end = stripped.find("#}")
+            text = "" if end < 0 else stripped[end + 2 :]
+            continue
+        return stripped
+
+
 def _looks_like_statement(fragment: str) -> bool:
-    return bool(_STMT_START.match(fragment))
+    return bool(_STMT_START.match(_leading_sql(fragment)))
+
+
+def _looks_like_expression(fragment: str) -> bool:
+    """True only for scalar SQL (function calls, CASE, literals, parenthesized expr).
+
+    Unknown statement verbs (GRANT, TRUNCATE, USE, …) must *not* match: the
+    caller prefixes matching bodies with ``SELECT``, which would yield
+    ``SELECT GRANT ...`` and a parse error.
+    """
+    lead = _leading_sql(fragment)
+    if not lead or _STMT_START.match(lead):
+        return False
+    return bool(_EXPR_START.match(lead))
 
 
 def _plan_spans(text: str, spans: tuple[JinjaSpan, ...]) -> tuple[JinjaSpan, ...]:
@@ -275,8 +365,9 @@ def _plan_spans(text: str, spans: tuple[JinjaSpan, ...]) -> tuple[JinjaSpan, ...
       appear.
     * ``{% docs %}`` / ``{% enddocs %}`` (prose, not SQL) is space-filled whole.
     * ``{% macro %}`` / ``{% call %}`` / block ``{% set %}`` bodies that are
-      expressions become ``SELECT <body>``; a following statement is split with
-      ``;`` so the model still parses.
+      scalar expressions (``HASH(...)``, ``(col / 100)``, …) become
+      ``SELECT <body>``. SQL statements including ``GRANT`` / ``TRUNCATE`` /
+      ``USE`` are left untouched. A following statement is split with ``;``.
     """
     chains = _match_block_chains(spans)
     identifier_ranges: list[tuple[int, int]] = []
@@ -292,8 +383,7 @@ def _plan_spans(text: str, spans: tuple[JinjaSpan, ...]) -> tuple[JinjaSpan, ...
         if chain.kind in {"macro", "call", "set", "filter"}:
             body = text[chain.if_span.end : chain.endif_span.start]
             rest = text[chain.endif_span.end :]
-            body_is_stmt = _looks_like_statement(body)
-            body_is_expr = bool(body.strip()) and not body_is_stmt
+            body_is_expr = _looks_like_expression(body)
             next_is_stmt = _looks_like_statement(rest)
             if body_is_expr:
                 rewritten.append(
@@ -304,7 +394,7 @@ def _plan_spans(text: str, spans: tuple[JinjaSpan, ...]) -> tuple[JinjaSpan, ...
                         text=chain.if_span.text,
                     )
                 )
-            if (body_is_stmt or body_is_expr) and next_is_stmt:
+            if body.strip() and next_is_stmt:
                 rewritten.append(
                     JinjaSpan(
                         start=chain.endif_span.start,

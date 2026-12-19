@@ -135,3 +135,24 @@ def test_mask_noop_without_jinja() -> None:
     assert result.masked is False
     assert result.text == sql
     assert result.spans == ()
+
+
+def test_mask_does_not_select_prefix_grant_truncate_use() -> None:
+    for verb, body in (
+        ("GRANT", "GRANT SELECT ON TABLE {{ this }} TO ROLE analyst"),
+        ("TRUNCATE", "TRUNCATE TABLE {{ ref('events') }}"),
+        ("USE", "USE SCHEMA {{ target.schema }}"),
+    ):
+        sql = "{% macro do_" + verb.lower() + f"() %}}\n    {body}\n{{% endmacro %}}\n"
+        result = mask_jinja(sql)
+        _assert_preserves_layout(sql, result.text)
+        assert f"SELECT {verb}" not in result.text
+        assert verb in result.text
+
+
+def test_mask_expression_macro_still_select_prefixed() -> None:
+    sql = "{% macro scd_hash(cols) %}\n    HASH({{ cols }})\n{% endmacro %}\n"
+    result = mask_jinja(sql)
+    _assert_preserves_layout(sql, result.text)
+    assert result.text.lstrip().startswith("SELECT")
+    assert "HASH(" in result.text
