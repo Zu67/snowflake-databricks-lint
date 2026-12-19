@@ -272,6 +272,8 @@ SELECT {{ scd_hash(['id','email']) }} AS h FROM {{ ref('t') }}
         ("GRANT", "GRANT SELECT ON TABLE {{ this }} TO ROLE analyst"),
         ("TRUNCATE", "TRUNCATE TABLE {{ ref('events') }}"),
         ("USE", "USE SCHEMA {{ target.schema }}"),
+        ("VALUES", "VALUES (1), (2)"),
+        ("WHILE", "WHILE (x) DO NULL; END WHILE"),
     ],
 )
 def test_statement_macro_not_select_prefixed(verb: str, body: str) -> None:
@@ -297,6 +299,8 @@ def test_statement_macro_not_select_prefixed(verb: str, body: str) -> None:
         ("GRANT", "GRANT SELECT ON TABLE {{ this }} TO ROLE analyst"),
         ("TRUNCATE", "TRUNCATE TABLE {{ ref('events') }}"),
         ("USE", "USE SCHEMA {{ target.schema }}"),
+        ("VALUES", "VALUES (1), (2)"),
+        ("WHILE", "WHILE (x) DO NULL; END WHILE"),
     ],
 )
 def test_statement_call_not_select_prefixed(verb: str, body: str) -> None:

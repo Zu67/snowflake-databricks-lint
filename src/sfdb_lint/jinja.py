@@ -68,6 +68,22 @@ _STMT_VERBS = (
     "ANALYZE",
     "UNDROP",
     "EXECUTE",
+    # Statement / Snowflake Scripting verbs that can look like NAME( because
+    # of a following parenthesis (VALUES (, WHILE (, TABLE (, …).
+    "VALUES",
+    "WHILE",
+    "IF",
+    "FOR",
+    "REPEAT",
+    "LOOP",
+    "RETURN",
+    "RAISE",
+    "LET",
+    "DECLARE",
+    "OPEN",
+    "FETCH",
+    "CLOSE",
+    "TABLE",
 )
 _STMT_START = re.compile(
     r"^(?:" + "|".join(_STMT_VERBS) + r")\b",
@@ -75,6 +91,8 @@ _STMT_START = re.compile(
 )
 
 # Macro/call bodies that are scalar SQL (HASH(...), (col / 100), CASE, …).
+# NAME( is a function call unless NAME is a statement verb (VALUES, WHILE, …).
+_NOT_FUNC_VERBS = "(?!(?:" + "|".join(_STMT_VERBS) + r")\b)"
 _EXPR_START = re.compile(
     r"""^(?:
             \( |
@@ -86,7 +104,9 @@ _EXPR_START = re.compile(
             \d |
             [-+~] |
             \{\{ |
-            [A-Za-z_][\w$]*\s*\(
+            """
+    + _NOT_FUNC_VERBS
+    + r"""[A-Za-z_][\w$]*\s*\(
         )""",
     re.IGNORECASE | re.VERBOSE,
 )
@@ -343,9 +363,10 @@ def _looks_like_statement(fragment: str) -> bool:
 def _looks_like_expression(fragment: str) -> bool:
     """True only for scalar SQL (function calls, CASE, literals, parenthesized expr).
 
-    Unknown statement verbs (GRANT, TRUNCATE, USE, …) must *not* match: the
-    caller prefixes matching bodies with ``SELECT``, which would yield
-    ``SELECT GRANT ...`` and a parse error.
+    Statement and scripting verbs (GRANT, VALUES, WHILE, TABLE, …) must *not*
+    match, including those written as ``NAME(``: the caller prefixes matching
+    bodies with ``SELECT``, which would yield ``SELECT VALUES ...`` /
+    ``SELECT WHILE ...`` and a parse error.
     """
     lead = _leading_sql(fragment)
     if not lead or _STMT_START.match(lead):

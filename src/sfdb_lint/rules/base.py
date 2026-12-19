@@ -12,6 +12,83 @@ from sfdb_lint.parse import ParsedFile, ParseIssue
 from sfdb_lint.source import Source
 
 
+def _sql_code_mask(text: str) -> bytearray:
+    """1 = executable SQL, 0 = comment or string literal (``--``, ``/* */``, quotes)."""
+    n = len(text)
+    mask = bytearray(b"\x01" * n)
+    i = 0
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if ch == "-" and nxt == "-":
+            j = i
+            while j < n and text[j] != "\n":
+                j += 1
+            mask[i:j] = b"\x00" * (j - i)
+            i = j
+            continue
+        if ch == "/" and nxt == "*":
+            close = text.find("*/", i + 2)
+            end = n if close < 0 else close + 2
+            mask[i:end] = b"\x00" * (end - i)
+            i = end
+            continue
+        if ch == "'":
+            j = i + 1
+            while j < n:
+                if text[j] != "'":
+                    j += 1
+                    continue
+                if j + 1 < n and text[j + 1] == "'":
+                    j += 2
+                    continue
+                j += 1
+                break
+            mask[i:j] = b"\x00" * (j - i)
+            i = j
+            continue
+        if ch == "$" and (nxt == "$" or nxt.isalpha() or nxt == "_"):
+            if nxt == "$":
+                tag = "$$"
+                tag_end = i + 2
+            else:
+                k = i + 1
+                while k < n and (text[k].isalnum() or text[k] == "_"):
+                    k += 1
+                if k < n and text[k] == "$":
+                    tag = text[i : k + 1]
+                    tag_end = k + 1
+                else:
+                    i += 1
+                    continue
+            close = text.find(tag, tag_end)
+            end = n if close < 0 else close + len(tag)
+            mask[i:end] = b"\x00" * (end - i)
+            i = end
+            continue
+        i += 1
+    return mask
+
+
+def find_sql_snippet(haystack: str, snippet: str) -> int:
+    """Index of ``snippet`` in executable SQL, skipping comments and string literals."""
+    if not snippet or not haystack:
+        return -1
+    mask = _sql_code_mask(haystack)
+    needle = snippet.upper()
+    hay_u = haystack.upper()
+    start = 0
+    while True:
+        idx = hay_u.find(needle, start)
+        if idx < 0:
+            return -1
+        # Only the start must be executable SQL: a real statement often contains
+        # string literals (``CREATE TASK ... SCHEDULE = 'USING CRON ...'``).
+        if mask[idx]:
+            return idx
+        start = idx + 1
+
+
 @dataclass
 class LintContext:
     parsed: ParsedFile
@@ -75,16 +152,11 @@ class LintContext:
         snippet = snippet.strip()
         if len(snippet) < 4:
             return None
-        haystack = self.text
-        idx = haystack.find(snippet)
-        if idx < 0:
-            idx = haystack.upper().find(snippet.upper())
+        idx = find_sql_snippet(self.text, snippet)
         if idx < 0:
             lint = self.parsed.source.lint_text
-            if lint != haystack:
-                idx = lint.find(snippet)
-                if idx < 0:
-                    idx = lint.upper().find(snippet.upper())
+            if lint != self.text:
+                idx = find_sql_snippet(lint, snippet)
         if idx < 0:
             return None
         return self.source.span(idx, idx + len(snippet))

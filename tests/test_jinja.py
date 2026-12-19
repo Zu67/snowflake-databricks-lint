@@ -150,6 +150,18 @@ def test_mask_does_not_select_prefix_grant_truncate_use() -> None:
         assert verb in result.text
 
 
+def test_mask_does_not_select_prefix_values_or_while() -> None:
+    for verb, body in (
+        ("VALUES", "VALUES (1), (2)"),
+        ("WHILE", "WHILE (x) DO NULL; END WHILE"),
+    ):
+        sql = "{% macro do_" + verb.lower() + "() %}\n    " + body + "\n{% endmacro %}\n"
+        result = mask_jinja(sql)
+        _assert_preserves_layout(sql, result.text)
+        assert f"SELECT {verb}" not in result.text
+        assert verb in result.text
+
+
 def test_mask_expression_macro_still_select_prefixed() -> None:
     sql = "{% macro scd_hash(cols) %}\n    HASH({{ cols }})\n{% endmacro %}\n"
     result = mask_jinja(sql)
