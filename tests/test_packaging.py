@@ -52,3 +52,11 @@ def test_publish_workflow_is_trusted_publishing() -> None:
     assert "https://pypi.org/p/sfdb-lint" in text
     assert "tags:" in text
     assert '"v*"' in text
+    assert "ruff check" in text
+    assert "pytest" in text
+    assert "python -m build" in text
+    assert "twine check dist/*" in text
+    assert "${GITHUB_REF_NAME#v}" in text
+    assert "tomllib" in text
+    assert "workflow_dispatch:" in text
+    assert "startsWith(github.ref, 'refs/tags/v')" in text

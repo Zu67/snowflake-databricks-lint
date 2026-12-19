@@ -24,6 +24,22 @@ def test_readme_leads_with_launch_copy() -> None:
         assert code in text.split("## Install", 1)[0]
     assert "docs/demo.svg" in text
     assert "payload:user.id::string" in text
+    assert (
+        "https://raw.githubusercontent.com/Zu67/snowflake-databricks-lint/main/docs/demo.svg"
+        in text
+    )
+
+
+def test_readme_pypi_links_are_absolute() -> None:
+    text = README.read_text(encoding="utf-8")
+    blob = "https://github.com/Zu67/snowflake-databricks-lint/blob/main/"
+    assert f"{blob}examples/github-action.yml" in text
+    assert f"{blob}.pre-commit-hooks.yaml" in text
+    assert f"{blob}LICENSE" in text
+    assert "](docs/demo.svg)" not in text
+    assert "](examples/github-action.yml)" not in text
+    assert "](.pre-commit-hooks.yaml)" not in text
+    assert "](LICENSE)" not in text
 
 
 def test_demo_svg_is_generated_from_dbt_summary() -> None:
