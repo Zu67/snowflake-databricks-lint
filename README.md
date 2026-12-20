@@ -56,7 +56,7 @@ Packaging from a checkout:
 ```bash
 cd vscode-extension
 npm install && npm test && npm run package
-code --install-extension sfdb-lint-0.1.0.vsix
+code --install-extension sfdb-lint-0.1.1.vsix
 ```
 
 ## 60-second example (no warehouse)

@@ -20,9 +20,9 @@ Works in **VS Code** (Marketplace) and **Cursor** / other Open VSX editors.
    cd vscode-extension
    npm install
    npm run package
-   code --install-extension sfdb-lint-0.1.0.vsix
+   code --install-extension sfdb-lint-0.1.1.vsix
    # Cursor:
-   cursor --install-extension sfdb-lint-0.1.0.vsix
+   cursor --install-extension sfdb-lint-0.1.1.vsix
    ```
 
 If `sfdb-lint` is not on `PATH`, the extension shows a notification with **Install instructions** and **Configure Path** (`sfdbLint.executablePath`).
