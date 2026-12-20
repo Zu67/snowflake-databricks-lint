@@ -4,6 +4,11 @@ import * as vscode from "vscode";
 import { commandLine, runLint } from "./cli";
 import { isSqlFile, normalizeConfig } from "./config";
 import {
+  ErrorNoticeState,
+  LintCoordinator,
+  skipDiskPublish,
+} from "./guard";
+import {
   codeActionsForFindings,
   findingsToDiagnostics,
   groupFindingsByFilename,
@@ -11,11 +16,12 @@ import {
   rangesOverlap,
   spanToRange,
 } from "./map";
-import { CliError, INSTALL_DOCS_URL, RULES_DOCS_URL, SOURCE_ID } from "./types";
+import { CliError, INSTALL_DOCS_URL, isCancelled, RULES_DOCS_URL, SOURCE_ID } from "./types";
 import type { DiagnosticLike, ExtensionConfig, Finding, RangeLike } from "./types";
 
 const collection = vscode.languages.createDiagnosticCollection(SOURCE_ID);
-const findingsByUri = new Map<string, Finding[]>();
+const coordinator = new LintCoordinator();
+const notices = new ErrorNoticeState();
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
 
 let output: vscode.OutputChannel | undefined;
@@ -91,6 +97,11 @@ function workspaceFolderFor(uri: vscode.Uri): string | undefined {
     vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 }
 
+function isDocumentOpen(uri: vscode.Uri): boolean {
+  const key = uri.toString();
+  return vscode.workspace.textDocuments.some((doc) => doc.uri.toString() === key);
+}
+
 function updateStatusBar(): void {
   if (!statusBar) {
     return;
@@ -116,16 +127,44 @@ function updateStatusBar(): void {
   statusBar.show();
 }
 
-function publish(uri: vscode.Uri, findings: Finding[], sourceText: string, config: ExtensionConfig): void {
-  findingsByUri.set(uri.toString(), findings);
+function publish(
+  uri: vscode.Uri,
+  findings: Finding[],
+  sourceText: string,
+  config: ExtensionConfig,
+  docVersion: number | undefined,
+): void {
+  coordinator.store(uri.toString(), findings, docVersion);
   const mapped = findingsToDiagnostics(findings, config, sourceText);
   collection.set(uri, mapped.map(toVscodeDiagnostic));
   updateStatusBar();
 }
 
 function clearDoc(uri: vscode.Uri): void {
-  findingsByUri.delete(uri.toString());
+  coordinator.drop(uri.toString());
   collection.delete(uri);
+  updateStatusBar();
+}
+
+function clearPending(uriKey?: string): void {
+  if (uriKey) {
+    const timer = pending.get(uriKey);
+    if (timer) {
+      clearTimeout(timer);
+      pending.delete(uriKey);
+    }
+    return;
+  }
+  for (const timer of pending.values()) {
+    clearTimeout(timer);
+  }
+  pending.clear();
+}
+
+function disableExtension(): void {
+  clearPending();
+  coordinator.disable();
+  collection.clear();
   updateStatusBar();
 }
 
@@ -150,6 +189,9 @@ async function notifyMissingBinary(): Promise<void> {
 }
 
 async function handleCliError(err: unknown): Promise<void> {
+  if (isCancelled(err)) {
+    return;
+  }
   if (err instanceof CliError && err.kind === "missing-binary") {
     log(err.message);
     if (err.details) {
@@ -158,37 +200,68 @@ async function handleCliError(err: unknown): Promise<void> {
     await notifyMissingBinary();
     return;
   }
+  const kind = err instanceof CliError ? err.kind : "failed";
   const message = err instanceof Error ? err.message : String(err);
   log(`error: ${message}`);
   if (err instanceof CliError && err.details) {
     log(err.details);
   }
-  void vscode.window.showErrorMessage(`sfdb-lint: ${message}`);
+  if (notices.shouldPopup(kind)) {
+    void vscode.window.showErrorMessage(`sfdb-lint: ${message}`);
+  }
 }
 
-export async function lintDocument(doc: vscode.TextDocument, reason: string): Promise<void> {
+export async function lintDocument(
+  doc: vscode.TextDocument,
+  reason: string,
+  generation?: number,
+): Promise<void> {
   const config = getConfig();
   if (!config.enable || !isSqlDocument(doc)) {
     return;
   }
   const uri = doc.uri;
+  const key = uri.toString();
+  const gen = generation ?? coordinator.begin(key);
+  if (coordinator.currentGeneration(key) !== gen) {
+    return;
+  }
+  const capturedVersion = doc.version;
   const text = doc.getText();
   const cwd = workspaceFolderFor(uri) ?? path.dirname(uri.fsPath);
-  log(`[${reason}] ${uri.fsPath || uri.toString()}`);
+  const abort = new AbortController();
+  coordinator.attachAbort(key, gen, () => abort.abort());
+  log(`[${reason}] ${uri.fsPath || uri.toString()} v${capturedVersion} gen${gen}`);
+  const gate = () =>
+    coordinator.canPublish(key, {
+      generation: gen,
+      capturedVersion,
+      currentVersion: doc.version,
+      isOpen: isDocumentOpen(uri),
+      requireOpen: true,
+    });
   try {
     const result = await runLint({
       config,
       cwd,
       stdin: text,
       stdinFilename: uri.scheme === "file" ? uri.fsPath : doc.fileName,
+      signal: abort.signal,
     });
+    if (!gate()) {
+      log(`  skipped stale result gen${gen} v${capturedVersion}->${doc.version}`);
+      return;
+    }
     log(`  ${commandLine(result.command, result.args)}`);
     if (result.stderr.trim()) {
       log(result.stderr.trimEnd());
     }
     log(`  ${result.findings.length} finding(s)`);
-    publish(uri, result.findings, text, config);
+    publish(uri, result.findings, text, config, capturedVersion);
   } catch (err) {
+    if (isCancelled(err) || !gate()) {
+      return;
+    }
     clearDoc(uri);
     await handleCliError(err);
   }
@@ -200,18 +273,30 @@ function scheduleLint(doc: vscode.TextDocument, reason: string): void {
     return;
   }
   const key = doc.uri.toString();
-  const existing = pending.get(key);
-  if (existing) {
-    clearTimeout(existing);
-  }
+  const gen = coordinator.begin(key);
+  clearPending(key);
   const wait = reason === "change" ? config.debounceMs : 0;
   pending.set(
     key,
     setTimeout(() => {
       pending.delete(key);
-      void lintDocument(doc, reason);
+      void lintDocument(doc, reason, gen);
     }, wait),
   );
+}
+
+function openSqlDocuments(): vscode.TextDocument[] {
+  return vscode.workspace.textDocuments.filter(isSqlDocument);
+}
+
+function openSqlFilePaths(): Set<string> {
+  const paths = new Set<string>();
+  for (const doc of openSqlDocuments()) {
+    if (doc.uri.scheme === "file") {
+      paths.add(path.normalize(doc.uri.fsPath));
+    }
+  }
+  return paths;
 }
 
 async function lintWorkspace(): Promise<void> {
@@ -232,10 +317,13 @@ async function lintWorkspace(): Promise<void> {
       cancellable: false,
     },
     async () => {
-      collection.clear();
-      findingsByUri.clear();
       try {
+        const openDocs = openSqlDocuments();
+        const openPaths = openSqlFilePaths();
+        const openKeys = new Set(openDocs.map((doc) => doc.uri.toString()));
+
         for (const folder of folders) {
+          const folderKey = folder.uri.toString().replace(/\/+$/, "");
           const result = await runLint({
             config,
             cwd: folder.uri.fsPath,
@@ -246,13 +334,27 @@ async function lintWorkspace(): Promise<void> {
           if (result.stderr.trim()) {
             log(result.stderr.trimEnd());
           }
-          log(`  ${result.findings.length} finding(s)`);
           const grouped = groupFindingsByFilename(result.findings);
+          const reported = new Set<string>();
           for (const [filename, findings] of grouped) {
             const abs = path.isAbsolute(filename)
               ? filename
               : path.join(folder.uri.fsPath, filename);
+            if (skipDiskPublish(abs, openPaths)) {
+              continue;
+            }
             const uri = vscode.Uri.file(abs);
+            const key = uri.toString();
+            const gen = coordinator.begin(key);
+            if (
+              !coordinator.canPublish(key, {
+                generation: gen,
+                isOpen: isDocumentOpen(uri),
+                requireOpen: false,
+              })
+            ) {
+              continue;
+            }
             let sourceText = "";
             try {
               const bytes = await vscode.workspace.fs.readFile(uri);
@@ -260,11 +362,40 @@ async function lintWorkspace(): Promise<void> {
             } catch {
               sourceText = "";
             }
-            publish(uri, findings, sourceText, config);
+            if (
+              !coordinator.canPublish(key, {
+                generation: gen,
+                isOpen: isDocumentOpen(uri),
+                requireOpen: false,
+              })
+            ) {
+              continue;
+            }
+            publish(uri, findings, sourceText, config, undefined);
+            reported.add(key);
           }
+          for (const known of coordinator.knownUris()) {
+            if (openKeys.has(known) || reported.has(known)) {
+              continue;
+            }
+            if (known !== folderKey && !known.startsWith(`${folderKey}/`)) {
+              continue;
+            }
+            coordinator.drop(known);
+            collection.delete(vscode.Uri.parse(known));
+          }
+          log(`  ${result.findings.length} finding(s) from disk (open buffers skipped)`);
+        }
+
+        for (const doc of openDocs) {
+          await lintDocument(doc, "workspace");
         }
         missingNotified = false;
-        const total = [...findingsByUri.values()].reduce((n, list) => n + list.length, 0);
+        const total = [...coordinator.allFindings().values()].reduce(
+          (n, list) => n + list.length,
+          0,
+        );
+        updateStatusBar();
         void vscode.window.showInformationMessage(
           `sfdb-lint: ${total} finding(s) across the workspace.`,
         );
@@ -315,7 +446,13 @@ class SfdbCodeActionProvider implements vscode.CodeActionProvider {
     document: vscode.TextDocument,
     range: vscode.Range | vscode.Selection,
   ): vscode.CodeAction[] {
-    const findings = findingsByUri.get(document.uri.toString()) ?? [];
+    const findings = coordinator.findingsForActions(
+      document.uri.toString(),
+      document.version,
+    );
+    if (!findings) {
+      return [];
+    }
     const query: RangeLike = {
       start: { line: range.start.line, character: range.start.character },
       end: { line: range.end.line, character: range.end.character },
@@ -379,7 +516,13 @@ class SfdbHoverProvider implements vscode.HoverProvider {
     document: vscode.TextDocument,
     position: vscode.Position,
   ): vscode.Hover | undefined {
-    const findings = findingsByUri.get(document.uri.toString()) ?? [];
+    const findings = coordinator.findingsForActions(
+      document.uri.toString(),
+      document.version,
+    );
+    if (!findings) {
+      return undefined;
+    }
     const text = document.getText();
     const hit = findings.find((finding) => {
       const range = toVscodeRange(spanToRange(finding, text));
@@ -389,7 +532,7 @@ class SfdbHoverProvider implements vscode.HoverProvider {
       return undefined;
     }
     const md = new vscode.MarkdownString(hoverMarkdown(hit));
-    md.isTrusted = true;
+    md.isTrusted = false;
     md.supportHtml = false;
     return new vscode.Hover(md, toVscodeRange(spanToRange(hit, text)));
   }
@@ -407,6 +550,11 @@ async function explainRule(code: string): Promise<void> {
       const child = spawn(binary.command, args, { cwd, windowsHide: true });
       let stdout = "";
       let stderr = "";
+      child.stdin?.on?.("error", (err: NodeJS.ErrnoException) => {
+        if (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED") {
+          return;
+        }
+      });
       child.stdin?.end();
       child.stdout?.on("data", (c: Buffer) => {
         stdout += c.toString("utf8");
@@ -487,18 +635,21 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
       const key = doc.uri.toString();
-      const timer = pending.get(key);
-      if (timer) {
-        clearTimeout(timer);
-        pending.delete(key);
-      }
-      clearDoc(doc.uri);
+      clearPending(key);
+      coordinator.close(key);
+      collection.delete(doc.uri);
+      updateStatusBar();
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (!event.affectsConfiguration("sfdbLint")) {
         return;
       }
       missingNotified = false;
+      notices.reset();
+      if (!getConfig().enable) {
+        disableExtension();
+        return;
+      }
       for (const editor of vscode.window.visibleTextEditors) {
         scheduleLint(editor.document, "config");
       }
@@ -521,10 +672,9 @@ export function activate(context: vscode.ExtensionContext): void {
 }
 
 export function deactivate(): void {
-  for (const timer of pending.values()) {
-    clearTimeout(timer);
-  }
-  pending.clear();
+  clearPending();
+  coordinator.abortAll();
+  coordinator.disable();
   collection.dispose();
   output?.dispose();
   statusBar?.dispose();

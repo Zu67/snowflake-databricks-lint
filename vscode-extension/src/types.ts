@@ -81,7 +81,12 @@ export interface CodeActionLike {
   isPreferred?: boolean;
 }
 
-export type CliErrorKind = "missing-binary" | "timeout" | "invalid-json" | "failed";
+export type CliErrorKind =
+  | "missing-binary"
+  | "timeout"
+  | "invalid-json"
+  | "failed"
+  | "cancelled";
 
 export class CliError extends Error {
   readonly kind: CliErrorKind;
@@ -93,6 +98,10 @@ export class CliError extends Error {
     this.kind = kind;
     this.details = details;
   }
+}
+
+export function isCancelled(err: unknown): boolean {
+  return err instanceof CliError && err.kind === "cancelled";
 }
 
 export interface LintRunResult {

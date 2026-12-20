@@ -39,6 +39,30 @@ describe("spanToRange", () => {
     assert.deepEqual(range.end, { line: 0, character: 23 });
   });
 
+  it("falls back to line/col when sourceText is empty even if offsets exist", () => {
+    const range = spanToRange(
+      {
+        code: "SFDB001",
+        name: "flatten",
+        severity: "error",
+        message: "flatten",
+        filename: "x.sql",
+        line: 4,
+        col: 2,
+        end_line: 4,
+        end_col: 8,
+        start: 40,
+        end: 48,
+        explanation: "",
+        suggestion: null,
+        fix: null,
+      },
+      "",
+    );
+    assert.deepEqual(range.start, { line: 3, character: 1 });
+    assert.deepEqual(range.end, { line: 3, character: 8 });
+  });
+
   it("falls back to 1-based inclusive line/col", () => {
     const range = spanToRange(
       {

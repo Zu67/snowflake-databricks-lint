@@ -6,3 +6,5 @@
 - Inline diagnostics from `sfdb-lint --format json` on open, save, and typed input
 - Hover details and Quick Fix for CLI `TextEdit` rewrites
 - Workspace lint command, output channel, and missing-binary notification
+- Per-URI generation / `doc.version` guards so stale CLI runs cannot overwrite diagnostics or apply unsafe quick-fix offsets
+- Workspace lint uses the open buffer for dirty/open SQL files instead of on-disk contents

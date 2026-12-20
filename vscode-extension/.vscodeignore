@@ -6,6 +6,7 @@ out/**
 node_modules/**
 **/*.ts
 **/*.map
+dist/*.map
 **/.eslintrc*
 tsconfig.json
 .gitignore

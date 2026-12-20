@@ -31,7 +31,7 @@ export function offsetToPosition(text: string, offset: number): PositionLike {
  */
 export function spanToRange(finding: Finding, sourceText?: string): RangeLike {
   const hasOffsets = finding.end > finding.start || finding.start > 0;
-  if (sourceText != null && hasOffsets) {
+  if (sourceText && hasOffsets) {
     return {
       start: offsetToPosition(sourceText, finding.start),
       end: offsetToPosition(sourceText, finding.end),

@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
 import { buildLintArgs, PYTHON_FALLBACKS, resolveBinary, type LintArgRequest } from "./config";
 import { parseFindings } from "./parse";
-import { CliError, type ExtensionConfig, type LintRunResult } from "./types";
+import { CliError, isCancelled, type ExtensionConfig, type LintRunResult } from "./types";
 
 export interface RunLintOptions {
   config: ExtensionConfig;
@@ -12,6 +12,7 @@ export interface RunLintOptions {
   paths?: string[];
   env?: NodeJS.ProcessEnv;
   spawnImpl?: typeof spawn;
+  signal?: AbortSignal;
 }
 
 function spawnOnce(
@@ -23,9 +24,14 @@ function spawnOnce(
     timeoutMs: number;
     env?: NodeJS.ProcessEnv;
     spawnImpl: typeof spawn;
+    signal?: AbortSignal;
   },
 ): Promise<{ stdout: string; stderr: string; code: number | null }> {
   return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new CliError("cancelled", "sfdb-lint run cancelled"));
+      return;
+    }
     let child: ChildProcessWithoutNullStreams;
     try {
       child = options.spawnImpl(command, args, {
@@ -54,16 +60,32 @@ function spawnOnce(
     let stdout = "";
     let stderr = "";
     let settled = false;
-    const timer = setTimeout(() => {
+    const finish = (fn: () => void): void => {
       if (settled) {
         return;
       }
       settled = true;
-      child.kill("SIGTERM");
-      reject(
-        new CliError(
-          "timeout",
-          `sfdb-lint timed out after ${options.timeoutMs}ms`,
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+      fn();
+    };
+    const onAbort = (): void => {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      finish(() => reject(new CliError("cancelled", "sfdb-lint run cancelled")));
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      finish(() =>
+        reject(
+          new CliError("timeout", `sfdb-lint timed out after ${options.timeoutMs}ms`),
         ),
       );
     }, options.timeoutMs);
@@ -76,33 +98,36 @@ function spawnOnce(
     child.stderr.on("data", (chunk: string) => {
       stderr += chunk;
     });
-    child.on("error", (err: NodeJS.ErrnoException) => {
-      if (settled) {
+    child.stdin?.on?.("error", (err: NodeJS.ErrnoException) => {
+      if (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED") {
         return;
       }
-      settled = true;
-      clearTimeout(timer);
+    });
+    child.on("error", (err: NodeJS.ErrnoException) => {
       if (err.code === "ENOENT") {
-        reject(
-          new CliError(
-            "missing-binary",
-            `Could not find '${command}'. Install sfdb-lint (pip install sfdb-lint) or set sfdbLint.executablePath.`,
+        finish(() =>
+          reject(
+            new CliError(
+              "missing-binary",
+              `Could not find '${command}'. Install sfdb-lint (pip install sfdb-lint) or set sfdbLint.executablePath.`,
+            ),
           ),
         );
         return;
       }
-      reject(
-        new CliError("failed", err.message || `Failed to start ${command}`),
+      finish(() =>
+        reject(new CliError("failed", err.message || `Failed to start ${command}`)),
       );
     });
     child.on("close", (code) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimeout(timer);
-      resolve({ stdout, stderr, code });
+      finish(() => resolve({ stdout, stderr, code }));
     });
+
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    if (options.signal?.aborted) {
+      onAbort();
+      return;
+    }
 
     if (options.stdin != null) {
       child.stdin.end(options.stdin, "utf8");
@@ -151,6 +176,7 @@ export async function runLint(options: RunLintOptions): Promise<LintRunResult> {
         timeoutMs: config.timeoutMs,
         env: options.env,
         spawnImpl,
+        signal: options.signal,
       });
       if (!result.stdout.trim() && result.code && result.code !== 0) {
         const errText = (result.stderr || `exit ${result.code}`).trim();
@@ -177,6 +203,9 @@ export async function runLint(options: RunLintOptions): Promise<LintRunResult> {
         args,
       };
     } catch (err) {
+      if (isCancelled(err)) {
+        throw err;
+      }
       if (err instanceof CliError && err.kind === "missing-binary") {
         lastMissing = err;
         continue;
