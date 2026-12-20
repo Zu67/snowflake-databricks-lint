@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Bump extension version to match `sfdb-lint` 0.1.1 for PyPI and Marketplace release
+
 ## 0.1.0
 
 - Initial VS Code / Open VSX extension

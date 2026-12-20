@@ -2,7 +2,7 @@
   "name": "sfdb-lint",
   "displayName": "sfdb-lint",
   "description": "Real-time Snowflake → Databricks SQL linting for .sql and dbt/Jinja models. Inline diagnostics, hover, and safe quick-fixes via the sfdb-lint CLI.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "zu67",
   "license": "Apache-2.0",
   "icon": "media/icon.png",

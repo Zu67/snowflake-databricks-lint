@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_installed_package_metadata() -> None:
     meta = metadata("sfdb-lint")
     assert meta["Name"] == "sfdb-lint"
-    assert meta["Version"] == "0.1.0"
+    assert meta["Version"] == "0.1.1"
     license_val = meta.get("License-Expression") or meta.get("License") or ""
     assert "Apache" in license_val
 
@@ -35,7 +35,7 @@ def test_github_action_definition() -> None:
 def test_pyproject_has_pypi_launch_metadata() -> None:
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert 'name = "sfdb-lint"' in text
-    assert 'version = "0.1.0"' in text
+    assert 'version = "0.1.1"' in text
     assert 'sfdb-lint = "sfdb_lint.cli:main"' in text
     assert "Programming Language :: Python :: 3.10" in text
     assert "License :: OSI Approved :: Apache Software License" in text

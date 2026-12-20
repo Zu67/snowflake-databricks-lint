@@ -70,7 +70,7 @@ def format_sarif(findings: Sequence[Finding]) -> str:
                 "tool": {
                     "driver": {
                         "name": "sfdb-lint",
-                        "version": "0.1.0",
+                        "version": "0.1.1",
                         "informationUri": "https://github.com/Zu67/snowflake-databricks-lint",
                         "rules": rules_payload,
                     }
