@@ -1,0 +1,218 @@
+{
+  "name": "sfdb-lint",
+  "displayName": "sfdb-lint",
+  "description": "Real-time Snowflake → Databricks SQL linting for .sql and dbt/Jinja models. Inline diagnostics, hover, and safe quick-fixes via the sfdb-lint CLI.",
+  "version": "0.1.0",
+  "publisher": "zu67",
+  "license": "Apache-2.0",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#0f172a",
+    "theme": "dark"
+  },
+  "homepage": "https://github.com/Zu67/snowflake-databricks-lint#readme",
+  "bugs": {
+    "url": "https://github.com/Zu67/snowflake-databricks-lint/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Zu67/snowflake-databricks-lint.git",
+    "directory": "vscode-extension"
+  },
+  "qna": "https://github.com/Zu67/snowflake-databricks-lint/issues",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Linters",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "snowflake",
+    "databricks",
+    "sql",
+    "dbt",
+    "jinja",
+    "linter",
+    "migration",
+    "spark"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onLanguage:sql",
+    "onLanguage:jinja-sql",
+    "onLanguage:snowflake-sql"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "sfdb-lint runs a local CLI on workspace SQL."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "sfdb-lint needs a local filesystem and the sfdb-lint executable."
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "sfdbLint.lintWorkspace",
+        "title": "sfdb-lint: Run on Workspace"
+      },
+      {
+        "command": "sfdbLint.lintDocument",
+        "title": "sfdb-lint: Lint Current File"
+      },
+      {
+        "command": "sfdbLint.showOutput",
+        "title": "sfdb-lint: Show Output Channel"
+      },
+      {
+        "command": "sfdbLint.installInstructions",
+        "title": "sfdb-lint: Install Instructions"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "sfdbLint.lintDocument",
+          "when": "editorLangId == sql || editorLangId == jinja-sql || editorLangId == snowflake-sql || resourceExtname == .sql"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "sfdbLint.lintDocument",
+          "when": "resourceExtname == .sql",
+          "group": "sfdbLint"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "sfdb-lint",
+      "properties": {
+        "sfdbLint.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable sfdb-lint diagnostics in SQL files."
+        },
+        "sfdbLint.executablePath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the sfdb-lint executable. Leave empty to use sfdb-lint on PATH (then python3 -m sfdb_lint as a fallback)."
+        },
+        "sfdbLint.interpreterPath": {
+          "type": "string",
+          "default": "",
+          "description": "Python interpreter used as `python -m sfdb_lint` when executablePath is empty. Useful if the CLI is installed only in a venv."
+        },
+        "sfdbLint.configPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to a pyproject.toml containing [tool.sfdb-lint]. Passed as --config."
+        },
+        "sfdbLint.extraArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra CLI arguments appended to every sfdb-lint invocation (for example [\"--ignore\", \"SFDB017\"]). Do not pass --format or --summary."
+        },
+        "sfdbLint.runOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Lint the current SQL file when it is saved."
+        },
+        "sfdbLint.runOnType": {
+          "type": "boolean",
+          "default": true,
+          "description": "Lint the current SQL file as you type (debounced)."
+        },
+        "sfdbLint.runOnOpen": {
+          "type": "boolean",
+          "default": true,
+          "description": "Lint SQL files when they are opened."
+        },
+        "sfdbLint.debounceMs": {
+          "type": "number",
+          "default": 400,
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "Debounce in milliseconds for runOnType."
+        },
+        "sfdbLint.timeoutMs": {
+          "type": "number",
+          "default": 30000,
+          "minimum": 1000,
+          "maximum": 120000,
+          "description": "Kill a hung sfdb-lint process after this many milliseconds."
+        },
+        "sfdbLint.dialect": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "snowflake",
+            "dbt"
+          ],
+          "enumDescriptions": [
+            "Let the CLI auto-mask Jinja when {{ / {% is present (default).",
+            "Snowflake SQL; still auto-masks Jinja unless extraArgs includes --no-jinja.",
+            "Always treat inputs as dbt models (passes --dbt)."
+          ],
+          "default": "auto",
+          "description": "SQL dialect passed to the CLI."
+        },
+        "sfdbLint.severityOverrides": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "error",
+              "warning",
+              "info",
+              "hint",
+              "off"
+            ]
+          },
+          "default": {},
+          "description": "Override diagnostic severity per rule code, e.g. {\"SFDB003\": \"off\", \"SFDB007\": \"warning\"}."
+        }
+      }
+    },
+    "problemMatchers": [
+      {
+        "name": "sfdb-lint",
+        "owner": "sfdb-lint",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.*):(\\d+):(\\d+): (SFDB\\d+) (error|warning|info): (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "code": 4,
+          "severity": 5,
+          "message": 6
+        }
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build",
+    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap --minify",
+    "compile": "tsc -p tsconfig.json --noEmit",
+    "watch": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap --watch",
+    "test": "npm run compile && node --import tsx --test test/*.test.ts",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.2",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

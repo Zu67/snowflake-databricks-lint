@@ -51,3 +51,34 @@ jobs:
           python -m pip install build
           python -m build
           python -c "from pathlib import Path; dist=list(Path('dist').iterdir()); assert any(p.suffix=='.whl' for p in dist); assert any(p.name.endswith('.tar.gz') for p in dist)"
+
+  vscode-extension:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: vscode-extension
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: vscode-extension/package-lock.json
+
+      - name: Install, test, typecheck
+        run: |
+          npm ci
+          npm test
+          npm run compile
+
+      - name: Bundle and package VSIX
+        run: |
+          npm run build
+          npx vsce package --no-dependencies
+          test -n "$(ls sfdb-lint-*.vsix)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sfdb-lint-vsix
+          path: vscode-extension/sfdb-lint-*.vsix

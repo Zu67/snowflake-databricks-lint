@@ -6,7 +6,13 @@ from pathlib import Path
 
 from sfdb_lint import __version__
 from sfdb_lint.config import Config, Dialect, FailOn, JinjaMode, OutputFormat, load_config
-from sfdb_lint.docs import render_rule_help, render_rule_list, render_rule_table
+from sfdb_lint.docs import (
+    render_rule_catalog_json,
+    render_rule_help,
+    render_rule_help_json,
+    render_rule_list,
+    render_rule_table,
+)
 from sfdb_lint.engine import apply_fixes, collect_sql_files, lint_source, should_fail
 from sfdb_lint.formatters import format_findings
 from sfdb_lint.models import Finding
@@ -155,7 +161,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.explain:
         try:
-            sys.stdout.write(render_rule_help(args.explain))
+            if args.output_format == "json":
+                sys.stdout.write(render_rule_help_json(args.explain))
+            else:
+                sys.stdout.write(render_rule_help(args.explain))
         except KeyError:
             sys.stderr.write(f"unknown rule: {args.explain}\n")
             return 2
@@ -164,6 +173,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.list_rules:
         if args.output_format == "markdown":
             sys.stdout.write(render_rule_table())
+        elif args.output_format == "json":
+            sys.stdout.write(render_rule_catalog_json())
         else:
             sys.stdout.write(render_rule_list() + "\n")
         return 0

@@ -15,3 +15,8 @@ venv/
 htmlcov/
 *.sarif
 .DS_Store
+vscode-extension/node_modules/
+vscode-extension/dist/
+vscode-extension/out/
+vscode-extension/*.vsix
+vscode-extension/.vscode-test/
