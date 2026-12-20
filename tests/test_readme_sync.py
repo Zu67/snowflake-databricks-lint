@@ -30,6 +30,14 @@ def test_readme_leads_with_launch_copy() -> None:
     )
 
 
+def test_readme_documents_vscode_extension() -> None:
+    text = README.read_text(encoding="utf-8")
+    assert "## VS Code / Cursor" in text
+    assert "sfdbLint.executablePath" in text
+    assert "vscode-extension" in text
+    assert "Open VSX" in text
+
+
 def test_readme_pypi_links_are_absolute() -> None:
     text = README.read_text(encoding="utf-8")
     blob = "https://github.com/Zu67/snowflake-databricks-lint/blob/main/"

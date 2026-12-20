@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import io
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -139,3 +141,78 @@ def test_cli_dbt_flag_on_model(tmp_path: Path, capsys):
     codes = {row["code"] for row in payload}
     assert "SFDB000" not in codes
     assert "SFDB029" in codes
+
+
+def test_cli_stdin_json_spans_and_fix(monkeypatch, capsys) -> None:
+    sql = "SELECT IFF(a > 0, 1, 0) FROM t;\n"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(sql))
+    rc = main(["-", "--format", "json", "--stdin-filename", "snippet.sql", "--exit-zero"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload, "expected at least one finding from stdin"
+    row = next(item for item in payload if item["code"] == "SFDB003")
+    assert row["filename"] == "snippet.sql"
+    assert row["name"] == "iff"
+    assert row["line"] >= 1
+    assert row["col"] >= 1
+    assert row["end_line"] >= row["line"]
+    assert row["end_col"] >= 1
+    assert isinstance(row["start"], int) and row["start"] >= 0
+    assert isinstance(row["end"], int) and row["end"] > row["start"]
+    assert sql[row["start"] : row["end"]].upper().startswith("IFF")
+    assert row["fix"] is not None
+    assert row["fix"]["replacement"].startswith("IF")
+    assert row["fix"]["start"] == row["start"]
+    assert row["fix"]["end"] == row["end"]
+    assert row["fix"]["line"] == row["line"]
+    assert row["fix"]["col"] == row["col"]
+    assert row["fix"]["end_line"] == row["end_line"]
+    assert row["fix"]["end_col"] == row["end_col"]
+
+
+def test_cli_json_includes_offsets_and_rule_name(tmp_path: Path, capsys) -> None:
+    sql = tmp_path / "q.sql"
+    text = "SELECT HASH(a) FROM t;\n"
+    sql.write_text(text, encoding="utf-8")
+    rc = main([str(sql), "--format", "json", "--exit-zero"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    row = next(item for item in payload if item["code"] == "SFDB029")
+    assert row["name"] == "hash"
+    assert row["severity"] == "warning"
+    assert 1 <= row["line"] <= 1
+    assert row["col"] >= 1
+    assert row["end_col"] >= row["col"]
+    assert text[row["start"] : row["end"]].upper().startswith("HASH")
+    assert row["fix"] is None
+
+
+def test_cli_list_rules_json(capsys) -> None:
+    rc = main(["--list-rules", "--format", "json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert isinstance(payload, list)
+    by_code = {row["code"]: row for row in payload}
+    assert "SFDB001" in by_code
+    assert "SFDB033" in by_code
+    iff = by_code["SFDB003"]
+    assert iff["name"] == "iff"
+    assert iff["severity"] == "info"
+    assert "IFF" in iff["message"]
+    assert isinstance(iff["references"], list)
+
+
+def test_cli_explain_json(capsys) -> None:
+    rc = main(["--explain", "SFDB005", "--format", "json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["code"] == "SFDB005"
+    assert payload["name"] == "datediff"
+    blob = (payload["explanation"] + payload["message"]).lower()
+    assert "calendar" in blob or "elapsed" in blob
+
+
+def test_cli_explain_json_unknown_rule(capsys) -> None:
+    rc = main(["--explain", "SFDB999", "--format", "json"])
+    assert rc == 2
+    assert "unknown rule" in capsys.readouterr().err

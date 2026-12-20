@@ -1,0 +1,42 @@
+[
+  {
+    "code": "SFDB029",
+    "name": "hash",
+    "severity": "warning",
+    "message": "Snowflake HASH() is a 64-bit stable function; Spark hash() is a 32-bit Murmur3 and will not match",
+    "filename": "models/fct.sql",
+    "line": 2,
+    "col": 8,
+    "end_line": 2,
+    "end_col": 15,
+    "start": 42,
+    "end": 50,
+    "explanation": "Snowflake HASH is not Spark hash.",
+    "suggestion": "Do not replace HASH() expecting equal values.",
+    "fix": null
+  },
+  {
+    "code": "SFDB003",
+    "name": "iff",
+    "severity": "info",
+    "message": "IFF is accepted in Databricks SQL as a synonym of IF; open-source Spark SQL does not implement IFF",
+    "filename": "models/fct.sql",
+    "line": 2,
+    "col": 18,
+    "end_line": 2,
+    "end_col": 40,
+    "start": 52,
+    "end": 75,
+    "explanation": "Snowflake IFF is the two-branch conditional.",
+    "suggestion": "Rewrite to `IF(status = 'a', 1, 0)`.",
+    "fix": {
+      "start": 52,
+      "end": 75,
+      "replacement": "IF(status = 'a', 1, 0)",
+      "line": 2,
+      "col": 18,
+      "end_line": 2,
+      "end_col": 40
+    }
+  }
+]

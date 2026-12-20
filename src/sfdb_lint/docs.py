@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import html
+import json
 from pathlib import Path
+from typing import Any
 
 from sfdb_lint.rules import all_rules
+from sfdb_lint.rules.base import Rule
 
 RULE_TABLE_BEGIN = "<!-- begin-rule-table -->"
 RULE_TABLE_END = "<!-- end-rule-table -->"
@@ -27,21 +30,46 @@ def render_rule_list() -> str:
     return "\n".join(rows)
 
 
-def render_rule_help(code: str) -> str:
+def rule_to_dict(rule: Rule) -> dict[str, Any]:
+    return {
+        "code": rule.code,
+        "name": rule.name,
+        "severity": rule.severity.value,
+        "message": rule.message,
+        "explanation": rule.explanation,
+        "suggestion": rule.suggestion,
+        "references": list(rule.references),
+    }
+
+
+def render_rule_catalog_json() -> str:
+    return json.dumps([rule_to_dict(rule) for rule in all_rules()], indent=2) + "\n"
+
+
+def _find_rule(code: str) -> Rule:
     wanted = code.upper()
     for rule in all_rules():
         if rule.code == wanted or rule.name == code:
-            refs = "\n".join(f"- {url}" for url in rule.references) or "(none)"
-            suggestion = rule.suggestion or "(none)"
-            return (
-                f"{rule.code} ({rule.name})\n"
-                f"Severity: {rule.severity.value}\n\n"
-                f"{rule.message}\n\n"
-                f"{rule.explanation}\n\n"
-                f"Suggested rewrite:\n{suggestion}\n\n"
-                f"References:\n{refs}\n"
-            )
+            return rule
     raise KeyError(f"unknown rule {code}")
+
+
+def render_rule_help(code: str) -> str:
+    rule = _find_rule(code)
+    refs = "\n".join(f"- {url}" for url in rule.references) or "(none)"
+    suggestion = rule.suggestion or "(none)"
+    return (
+        f"{rule.code} ({rule.name})\n"
+        f"Severity: {rule.severity.value}\n\n"
+        f"{rule.message}\n\n"
+        f"{rule.explanation}\n\n"
+        f"Suggested rewrite:\n{suggestion}\n\n"
+        f"References:\n{refs}\n"
+    )
+
+
+def render_rule_help_json(code: str) -> str:
+    return json.dumps(rule_to_dict(_find_rule(code)), indent=2) + "\n"
 
 
 def sync_readme_table(readme_text: str) -> str:

@@ -40,6 +40,25 @@ uvx sfdb-lint --help
 
 Requires Python 3.10+. sqlglot 26+ is pulled in as a dependency.
 
+## VS Code / Cursor
+
+The editor extension lives in [`vscode-extension/`](https://github.com/Zu67/snowflake-databricks-lint/tree/main/vscode-extension) and is Open VSX compatible (Cursor, VSCodium). It does not reimplement rules: it runs `sfdb-lint --format json` (stdin for the buffer, paths for **Run on Workspace**) and maps findings to squiggles, hover, and Quick Fix.
+
+```bash
+pip install sfdb-lint
+# then install the extension from the Marketplace, Open VSX, or a .vsix from CI
+```
+
+If the CLI is missing, the extension notifies you and offers **Install instructions** or **Configure Path** (`sfdbLint.executablePath`). Settings also cover `runOnSave`, `runOnType`, `extraArgs`, `severityOverrides`, and dbt (`sfdbLint.dialect`).
+
+Packaging from a checkout:
+
+```bash
+cd vscode-extension
+npm install && npm test && npm run package
+code --install-extension sfdb-lint-0.1.0.vsix
+```
+
 ## 60-second example (no warehouse)
 
 After `pip install sfdb-lint`:
@@ -280,7 +299,7 @@ SARIF for GitHub code scanning:
     sarif_file: sfdb-lint.sarif
 ```
 
-A full copy lives in [`examples/github-action.yml`](https://github.com/Zu67/snowflake-databricks-lint/blob/main/examples/github-action.yml). This repo's workflow runs ruff + pytest + a CLI smoke on `examples/` and `examples/dbt/`.
+A full copy lives in [`examples/github-action.yml`](https://github.com/Zu67/snowflake-databricks-lint/blob/main/examples/github-action.yml). This repo's workflow runs ruff + pytest + a CLI smoke on `examples/` and `examples/dbt/`, and builds the VS Code `.vsix` on pull requests.
 
 ### pre-commit
 
@@ -301,6 +320,7 @@ src/sfdb_lint/          # library + CLI
   jinja.py              # length-preserving dbt/Jinja masker
   rules/                # one class per SFDB code, registered in rules/__init__.py
   formatters/           # text (ruff-like), JSON, SARIF, --summary
+vscode-extension/       # VS Code / Cursor (Open VSX) extension
 examples/               # realistic Snowflake SQL used as a smoke target
 examples/dbt/           # ordinary dbt models (Jinja + real traps)
 docs/demo.svg           # generated `sfdb-lint --dbt --summary` terminal visual

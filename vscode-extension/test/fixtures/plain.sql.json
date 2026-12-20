@@ -1,0 +1,42 @@
+[
+  {
+    "code": "SFDB003",
+    "name": "iff",
+    "severity": "info",
+    "message": "IFF is accepted in Databricks SQL as a synonym of IF; open-source Spark SQL does not implement IFF",
+    "filename": "snippet.sql",
+    "line": 1,
+    "col": 8,
+    "end_line": 1,
+    "end_col": 23,
+    "start": 7,
+    "end": 23,
+    "explanation": "Snowflake IFF is the two-branch conditional.",
+    "suggestion": "Rewrite to `IF(a > 0, 1, 0)`.",
+    "fix": {
+      "start": 7,
+      "end": 23,
+      "replacement": "IF(a > 0, 1, 0)",
+      "line": 1,
+      "col": 8,
+      "end_line": 1,
+      "end_col": 23
+    }
+  },
+  {
+    "code": "SFDB029",
+    "name": "hash",
+    "severity": "warning",
+    "message": "Snowflake HASH() is a 64-bit stable function; Spark hash() is a 32-bit Murmur3 and will not match",
+    "filename": "snippet.sql",
+    "line": 1,
+    "col": 26,
+    "end_line": 1,
+    "end_col": 32,
+    "start": 25,
+    "end": 32,
+    "explanation": "Snowflake HASH is not Spark hash.",
+    "suggestion": "Do not replace HASH() expecting equal values.",
+    "fix": null
+  }
+]

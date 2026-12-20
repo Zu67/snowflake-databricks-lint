@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from importlib.metadata import metadata
 from pathlib import Path
 
@@ -40,6 +41,34 @@ def test_pyproject_has_pypi_launch_metadata() -> None:
     assert "License :: OSI Approved :: Apache Software License" in text
     assert "Homepage" in text
     assert "https://github.com/Zu67/snowflake-databricks-lint" in text
+
+
+def test_vscode_extension_manifest_is_marketplace_ready() -> None:
+    pkg = json.loads((ROOT / "vscode-extension" / "package.json").read_text(encoding="utf-8"))
+    assert pkg["name"] == "sfdb-lint"
+    assert pkg["publisher"] == "zu67"
+    assert pkg["license"] == "Apache-2.0"
+    assert pkg["engines"]["vscode"].startswith("^1.")
+    assert "Linters" in pkg["categories"]
+    assert pkg["main"] == "./dist/extension.js"
+    assert pkg["icon"] == "media/icon.png"
+    assert (ROOT / "vscode-extension" / "media" / "icon.png").is_file()
+    assert (ROOT / "vscode-extension" / "LICENSE").is_file()
+    properties = pkg["contributes"]["configuration"]["properties"]
+    for key in (
+        "sfdbLint.executablePath",
+        "sfdbLint.runOnSave",
+        "sfdbLint.runOnType",
+        "sfdbLint.extraArgs",
+        "sfdbLint.severityOverrides",
+    ):
+        assert key in properties
+    commands = {c["command"] for c in pkg["contributes"]["commands"]}
+    assert "sfdbLint.lintWorkspace" in commands
+    assert "sfdbLint.installInstructions" in commands
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "vscode-extension" in ci
+    assert "vsce package --no-dependencies" in ci
 
 
 def test_publish_workflow_is_trusted_publishing() -> None:
